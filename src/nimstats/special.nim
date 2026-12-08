@@ -13,6 +13,7 @@
 ## `ValueError` is raised rather than returning an inaccurate value.
 
 import std/math
+from num import log1p
 
 const
   maximumIterations = 100_000
@@ -32,15 +33,6 @@ proc raiseNotConverged(functionName: string) =
   raise newException(
     ValueError, functionName & " did not converge: the shape parameters are too large"
   )
-
-proc lnOnePlus(value: float): float =
-  ## Returns ln(1 + value), accurate even when `value` is tiny, where
-  ## computing 1 + value first would round away most of its digits.
-  let onePlusValue = 1.0 + value
-  if onePlusValue == 1.0:
-    return value
-  # Corrects for the rounding in onePlusValue (Goldberg, 1991).
-  result = ln(onePlusValue) * value / (onePlusValue - 1.0)
 
 proc stirlingCorrection(value: float): float =
   ## The remainder of Stirling's series for lgamma:
@@ -67,7 +59,7 @@ proc gammaLogPrefactor(shape, integrationLimit: float): float =
     return -integrationLimit + shape * ln(integrationLimit) - lgamma(shape)
   let relativeDistance = (integrationLimit - shape) / shape
   result =
-    shape * (lnOnePlus(relativeDistance) - relativeDistance) + 0.5 * ln(shape) -
+    shape * (log1p(relativeDistance) - relativeDistance) + 0.5 * ln(shape) -
     0.5 * ln(2.0 * PI) - stirlingCorrection(shape)
 
 proc lowerGammaSeries(shape, integrationLimit: float): float =
@@ -186,20 +178,19 @@ proc logBeta*(shapeA, shapeB: float): float =
   elif smaller < stirlingThreshold:
     # Only the larger shape is expanded; lgamma(smaller) is small and exact.
     result =
-      lgamma(smaller) + (larger - 0.5) * lnOnePlus(-smaller / total) -
-      smaller * ln(total) + smaller + stirlingCorrection(larger) -
-      stirlingCorrection(total)
+      lgamma(smaller) + (larger - 0.5) * log1p(-smaller / total) - smaller * ln(total) +
+      smaller + stirlingCorrection(larger) - stirlingCorrection(total)
   else:
     result =
-      0.5 * ln(2.0 * PI) - 0.5 * ln(total) + (shapeA - 0.5) * lnOnePlus(-shapeB / total) +
-      (shapeB - 0.5) * lnOnePlus(-shapeA / total) + stirlingCorrection(shapeA) +
+      0.5 * ln(2.0 * PI) - 0.5 * ln(total) + (shapeA - 0.5) * log1p(-shapeB / total) +
+      (shapeB - 0.5) * log1p(-shapeA / total) + stirlingCorrection(shapeA) +
       stirlingCorrection(shapeB) - stirlingCorrection(total)
 
 proc lnOfProbability(probability, complementOfProbability: float): float =
   ## Returns ln(probability), using whichever of the two inputs is more
   ## accurate: near 1, ln(1 - complement) keeps more digits.
   if probability > 0.5:
-    result = lnOnePlus(-complementOfProbability)
+    result = log1p(-complementOfProbability)
   else:
     result = ln(probability)
 

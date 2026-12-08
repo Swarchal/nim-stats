@@ -7,9 +7,9 @@
 ## NaN handling follows `num`: a NaN anywhere in the input makes the result
 ## NaN. An empty array or other invalid input raises a `ValueError`.
 
-import std/[math, tables]
+import std/math
 import num
-import ./validation
+import ./[arrayutils, validation]
 
 proc medianAbsoluteDeviation*[T: SomeNumber](values: NDArray[T]): float =
   ## Returns the median of the absolute deviations from the median.
@@ -27,15 +27,14 @@ proc multimode*[T: SomeNumber](values: NDArray[T]): NDArray[T] =
   when T is SomeFloat:
     if hasNaN(values):
       return toNDArray([T(NaN)])
-  var counts = initCountTable[T]()
-  for value in values:
-    counts.inc(value)
-  let highestCount = counts.largest.val
+  # uniqueCounts returns the distinct values in ascending order.
+  let (distinctValues, counts) = uniqueCounts(values)
+  let highestCount = max(counts)
   var mostCommon: seq[T]
-  for value, count in counts.pairs:
+  for index, count in counts.toSeq():
     if count == highestCount:
-      mostCommon.add(value)
-  result = sortedArray(toNDArray(mostCommon))
+      mostCommon.add(distinctValues[index])
+  result = toNDArray(mostCommon)
 
 proc mode*[T: SomeNumber](values: NDArray[T]): T =
   ## Returns the most common value. If several values are equally common,
@@ -61,7 +60,7 @@ proc geometricMean*[T: SomeNumber](values: NDArray[T]): float =
   requireAtLeast(values, 1, "geometricMean")
   if float(min(values)) <= 0.0:
     raise newException(ValueError, "geometricMean requires positive values")
-  result = exp(mean(ln(values.astype(float))))
+  result = exp(mean(ln(values)))
 
 proc harmonicMean*[T: SomeNumber](values: NDArray[T]): float =
   ## Returns the reciprocal of the mean of the reciprocals of `values`. All
@@ -69,7 +68,7 @@ proc harmonicMean*[T: SomeNumber](values: NDArray[T]): float =
   requireAtLeast(values, 1, "harmonicMean")
   if float(min(values)) <= 0.0:
     raise newException(ValueError, "harmonicMean requires positive values")
-  result = float(values.size) / sum(reciprocal(values.astype(float)))
+  result = float(values.size) / sum(reciprocal(values))
 
 proc trimmedMean*[T: SomeNumber](values: NDArray[T], proportionToCut: float): float =
   ## Returns the mean after removing `proportionToCut` of the values from
@@ -133,3 +132,45 @@ proc rankData*[T: SomeNumber](values: NDArray[T]): NDArray[float] =
       ranks[sortOrder[position]] = averageRank
     groupStart = groupEnd + 1
   result = toNDArray(ranks)
+
+# ---------------------------------------------------------------------------
+# Along one axis
+# ---------------------------------------------------------------------------
+#
+# Each returns the statistic of every 1-d lane along `axis`, in an array
+# with that axis removed. For example `skewness(table, axis = 0)` gives the
+# skewness of each column of a 2-d table.
+
+proc medianAbsoluteDeviation*[T: SomeNumber](
+    values: NDArray[T], axis: int
+): NDArray[float] =
+  let statistic = proc(lane: NDArray[float]): float =
+    medianAbsoluteDeviation(lane)
+  result = reduceAlongAxis(values, axis, statistic)
+
+proc geometricMean*[T: SomeNumber](values: NDArray[T], axis: int): NDArray[float] =
+  let statistic = proc(lane: NDArray[float]): float =
+    geometricMean(lane)
+  result = reduceAlongAxis(values, axis, statistic)
+
+proc harmonicMean*[T: SomeNumber](values: NDArray[T], axis: int): NDArray[float] =
+  let statistic = proc(lane: NDArray[float]): float =
+    harmonicMean(lane)
+  result = reduceAlongAxis(values, axis, statistic)
+
+proc trimmedMean*[T: SomeNumber](
+    values: NDArray[T], proportionToCut: float, axis: int
+): NDArray[float] =
+  let statistic = proc(lane: NDArray[float]): float =
+    trimmedMean(lane, proportionToCut)
+  result = reduceAlongAxis(values, axis, statistic)
+
+proc skewness*[T: SomeNumber](values: NDArray[T], axis: int): NDArray[float] =
+  let statistic = proc(lane: NDArray[float]): float =
+    skewness(lane)
+  result = reduceAlongAxis(values, axis, statistic)
+
+proc kurtosis*[T: SomeNumber](values: NDArray[T], axis: int): NDArray[float] =
+  let statistic = proc(lane: NDArray[float]): float =
+    kurtosis(lane)
+  result = reduceAlongAxis(values, axis, statistic)

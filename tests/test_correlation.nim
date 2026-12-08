@@ -22,6 +22,14 @@ suite "correlation":
     check closeTo(kendallTau(x, y), 0.7857142857142856)
     check closeTo(kendallTau(xWithTies, yWithTies), 0.4403524229639897)
 
+  test "constant input gives NaN, as in num's corr and scipy":
+    let constant = toNDArray(@[1.0, 1.0, 1.0])
+    let increasing = toNDArray(@[1.0, 2.0, 3.0])
+    check kendallTau(constant, increasing).isNaN
+    check spearmanCorrelation(constant, increasing).isNaN
+    check kendallTauTest(constant, increasing).pValue.isNaN
+    check spearmanTest(constant, increasing).pValue.isNaN
+
   test "NaN propagates":
     let withHole = toNDArray(@[1.0, NaN, 3.0])
     check spearmanCorrelation(withHole, withHole).isNaN
@@ -30,7 +38,5 @@ suite "correlation":
   test "invalid input raises ValueError":
     expect ValueError:
       discard kendallTau(toNDArray(@[1.0, 2.0]), toNDArray(@[1.0]))
-    expect ValueError:
-      discard kendallTau(toNDArray(@[1.0, 1.0, 1.0]), toNDArray(@[1.0, 2.0, 3.0]))
     expect ValueError:
       discard spearmanCorrelation(toNDArray(@[1.0]), toNDArray(@[1.0]))

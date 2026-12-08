@@ -9,7 +9,7 @@ srcDir = "src"
 # Dependencies
 
 requires "nim >= 2.0.0"
-requires "https://github.com/Swarchal/nim-num#head"
+requires "https://github.com/Swarchal/nim-num >= 0.2.0"
 
 task docs, "Generate HTML documentation in htmldocs/":
   exec "nim doc --project --index:on --outdir:htmldocs src/nimstats.nim"

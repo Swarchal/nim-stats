@@ -4,3 +4,4 @@ htmldocs/
 tests/*
 !tests/*.nim
 !tests/config.nims
+nimble.paths

@@ -185,13 +185,26 @@ proc normalQuantile*(probability: float, mean = 0.0, standardDeviation = 1.0): f
 # Student's t distribution
 # ---------------------------------------------------------------------------
 
-proc studentTPdf*(value: float, degreesOfFreedom: float): float =
+proc studentTLogNormaliser(degreesOfFreedom: float): float =
+  ## The logarithm of the density's constant factor. The array version of
+  ## `studentTPdf` computes it once rather than once per element.
+  result =
+    lgamma((degreesOfFreedom + 1.0) / 2.0) - lgamma(degreesOfFreedom / 2.0) -
+    0.5 * ln(degreesOfFreedom * PI)
+
+proc studentTPdfGivenLogNormaliser(
+    value: float, degreesOfFreedom: float, logNormaliser: float
+): float =
   requirePositive(degreesOfFreedom, "degreesOfFreedom")
   let logDensity =
-    lgamma((degreesOfFreedom + 1.0) / 2.0) - lgamma(degreesOfFreedom / 2.0) -
-    0.5 * ln(degreesOfFreedom * PI) -
+    logNormaliser -
     (degreesOfFreedom + 1.0) / 2.0 * ln(1.0 + value * value / degreesOfFreedom)
   result = exp(logDensity)
+
+proc studentTPdf*(value: float, degreesOfFreedom: float): float =
+  result = studentTPdfGivenLogNormaliser(
+    value, degreesOfFreedom, studentTLogNormaliser(degreesOfFreedom)
+  )
 
 proc studentTCdf*(value: float, degreesOfFreedom: float): float =
   requirePositive(degreesOfFreedom, "degreesOfFreedom")
@@ -249,7 +262,15 @@ proc studentTQuantile*(probability: float, degreesOfFreedom: float): float =
 # Chi-squared distribution
 # ---------------------------------------------------------------------------
 
-proc chiSquaredPdf*(value: float, degreesOfFreedom: float): float =
+proc chiSquaredLogNormaliser(degreesOfFreedom: float): float =
+  ## The logarithm of the density's constant divisor. The array version of
+  ## `chiSquaredPdf` computes it once rather than once per element.
+  let halfDegreesOfFreedom = degreesOfFreedom / 2.0
+  result = halfDegreesOfFreedom * ln(2.0) + lgamma(halfDegreesOfFreedom)
+
+proc chiSquaredPdfGivenLogNormaliser(
+    value: float, degreesOfFreedom: float, logNormaliser: float
+): float =
   requirePositive(degreesOfFreedom, "degreesOfFreedom")
   if value < 0.0:
     return 0.0
@@ -262,9 +283,13 @@ proc chiSquaredPdf*(value: float, degreesOfFreedom: float): float =
       return 0.0
   let halfDegreesOfFreedom = degreesOfFreedom / 2.0
   let logDensity =
-    (halfDegreesOfFreedom - 1.0) * ln(value) - value / 2.0 -
-    halfDegreesOfFreedom * ln(2.0) - lgamma(halfDegreesOfFreedom)
+    (halfDegreesOfFreedom - 1.0) * ln(value) - value / 2.0 - logNormaliser
   result = exp(logDensity)
+
+proc chiSquaredPdf*(value: float, degreesOfFreedom: float): float =
+  result = chiSquaredPdfGivenLogNormaliser(
+    value, degreesOfFreedom, chiSquaredLogNormaliser(degreesOfFreedom)
+  )
 
 proc chiSquaredCdf*(value: float, degreesOfFreedom: float): float =
   requirePositive(degreesOfFreedom, "degreesOfFreedom")
@@ -295,8 +320,17 @@ proc chiSquaredQuantile*(probability: float, degreesOfFreedom: float): float =
 # F distribution
 # ---------------------------------------------------------------------------
 
-proc fPdf*(
-    value: float, numeratorDegreesOfFreedom, denominatorDegreesOfFreedom: float
+proc fLogNormaliser(
+    numeratorDegreesOfFreedom, denominatorDegreesOfFreedom: float
+): float =
+  ## The logarithm of the density's constant divisor. The array version of
+  ## `fPdf` computes it once rather than once per element.
+  result = logBeta(numeratorDegreesOfFreedom / 2.0, denominatorDegreesOfFreedom / 2.0)
+
+proc fPdfGivenLogNormaliser(
+    value: float,
+    numeratorDegreesOfFreedom, denominatorDegreesOfFreedom: float,
+    logNormaliser: float,
 ): float =
   requirePositive(numeratorDegreesOfFreedom, "numeratorDegreesOfFreedom")
   requirePositive(denominatorDegreesOfFreedom, "denominatorDegreesOfFreedom")
@@ -316,9 +350,18 @@ proc fPdf*(
       denominatorDegreesOfFreedom * ln(denominatorDegreesOfFreedom) -
       (numeratorDegreesOfFreedom + denominatorDegreesOfFreedom) *
       ln(scaledValue + denominatorDegreesOfFreedom)
-    ) - ln(value) -
-    logBeta(numeratorDegreesOfFreedom / 2.0, denominatorDegreesOfFreedom / 2.0)
+    ) - ln(value) - logNormaliser
   result = exp(logDensity)
+
+proc fPdf*(
+    value: float, numeratorDegreesOfFreedom, denominatorDegreesOfFreedom: float
+): float =
+  result = fPdfGivenLogNormaliser(
+    value,
+    numeratorDegreesOfFreedom,
+    denominatorDegreesOfFreedom,
+    fLogNormaliser(numeratorDegreesOfFreedom, denominatorDegreesOfFreedom),
+  )
 
 proc fCdf*(
     value: float, numeratorDegreesOfFreedom, denominatorDegreesOfFreedom: float
@@ -367,6 +410,121 @@ proc fQuantile*(
     fCdf(value, numeratorDegreesOfFreedom, denominatorDegreesOfFreedom)
   let survival = proc(value: float): float =
     fSurvival(value, numeratorDegreesOfFreedom, denominatorDegreesOfFreedom)
+  result = findQuantileByBisection(cdf, survival, probability, 0.0, 1.0)
+
+# ---------------------------------------------------------------------------
+# Gamma distribution
+# ---------------------------------------------------------------------------
+
+proc requireValidGammaParameters(shape, scale: float) =
+  requirePositive(shape, "shape")
+  requirePositive(scale, "scale")
+
+proc gammaPdf*(value: float, shape: float, scale = 1.0): float =
+  ## The gamma distribution with the given `shape` and `scale`, matching
+  ## `scipy.stats.gamma(shape, scale=scale)`. Its mean is `shape * scale`.
+  requireValidGammaParameters(shape, scale)
+  if value < 0.0:
+    return 0.0
+  if value == 0.0:
+    if shape < 1.0:
+      return Inf
+    elif shape == 1.0:
+      return 1.0 / scale
+    else:
+      return 0.0
+  let scaledValue = value / scale
+  let logDensity =
+    (shape - 1.0) * ln(scaledValue) - scaledValue - lgamma(shape) - ln(scale)
+  result = exp(logDensity)
+
+proc gammaCdf*(value: float, shape: float, scale = 1.0): float =
+  requireValidGammaParameters(shape, scale)
+  if value <= 0.0:
+    return 0.0
+  result = regularizedLowerIncompleteGamma(shape, value / scale)
+
+proc gammaSurvival*(value: float, shape: float, scale = 1.0): float =
+  requireValidGammaParameters(shape, scale)
+  if value <= 0.0:
+    return 1.0
+  result = regularizedUpperIncompleteGamma(shape, value / scale)
+
+proc gammaQuantile*(probability: float, shape: float, scale = 1.0): float =
+  requireProbability(probability)
+  requireValidGammaParameters(shape, scale)
+  if probability == 0.0:
+    return 0.0
+  if probability == 1.0:
+    return Inf
+  let cdf = proc(value: float): float =
+    gammaCdf(value, shape, scale)
+  let survival = proc(value: float): float =
+    gammaSurvival(value, shape, scale)
+  result = findQuantileByBisection(cdf, survival, probability, 0.0, shape * scale)
+
+# ---------------------------------------------------------------------------
+# Beta distribution
+# ---------------------------------------------------------------------------
+
+proc requireValidBetaParameters(shapeA, shapeB: float) =
+  requirePositive(shapeA, "shapeA")
+  requirePositive(shapeB, "shapeB")
+
+proc betaPdf*(value: float, shapeA, shapeB: float): float =
+  ## The beta distribution on `[0, 1]`, matching
+  ## `scipy.stats.beta(shapeA, shapeB)`. Its mean is
+  ## `shapeA / (shapeA + shapeB)`.
+  requireValidBetaParameters(shapeA, shapeB)
+  if value < 0.0 or value > 1.0:
+    return 0.0
+  if value == 0.0:
+    if shapeA < 1.0:
+      return Inf
+    elif shapeA == 1.0:
+      return shapeB
+    else:
+      return 0.0
+  if value == 1.0:
+    if shapeB < 1.0:
+      return Inf
+    elif shapeB == 1.0:
+      return shapeA
+    else:
+      return 0.0
+  let logDensity =
+    (shapeA - 1.0) * ln(value) + (shapeB - 1.0) * ln(1.0 - value) -
+    logBeta(shapeA, shapeB)
+  result = exp(logDensity)
+
+proc betaCdf*(value: float, shapeA, shapeB: float): float =
+  requireValidBetaParameters(shapeA, shapeB)
+  if value <= 0.0:
+    return 0.0
+  if value >= 1.0:
+    return 1.0
+  result = regularizedIncompleteBeta(shapeA, shapeB, value, 1.0 - value)
+
+proc betaSurvival*(value: float, shapeA, shapeB: float): float =
+  requireValidBetaParameters(shapeA, shapeB)
+  if value <= 0.0:
+    return 1.0
+  if value >= 1.0:
+    return 0.0
+  # Uses the symmetry I_x(a, b) = 1 - I_(1-x)(b, a) rather than 1 - betaCdf.
+  result = regularizedIncompleteBeta(shapeB, shapeA, 1.0 - value, value)
+
+proc betaQuantile*(probability: float, shapeA, shapeB: float): float =
+  requireProbability(probability)
+  requireValidBetaParameters(shapeA, shapeB)
+  if probability == 0.0:
+    return 0.0
+  if probability == 1.0:
+    return 1.0
+  let cdf = proc(value: float): float =
+    betaCdf(value, shapeA, shapeB)
+  let survival = proc(value: float): float =
+    betaSurvival(value, shapeA, shapeB)
   result = findQuantileByBisection(cdf, survival, probability, 0.0, 1.0)
 
 # ---------------------------------------------------------------------------
@@ -440,6 +598,151 @@ proc exponentialQuantile*(probability: float, rate = 1.0): float =
   if probability == 1.0:
     return Inf
   result = -ln(1.0 - probability) / rate
+
+# ---------------------------------------------------------------------------
+# Log-normal distribution
+# ---------------------------------------------------------------------------
+
+proc requireValidLogNormalParameters(logStandardDeviation, scale: float) =
+  requirePositive(logStandardDeviation, "logStandardDeviation")
+  requirePositive(scale, "scale")
+
+proc logNormalPdf*(value: float, logStandardDeviation: float, scale = 1.0): float =
+  ## The log-normal distribution: `ln(value)` is normally distributed with
+  ## standard deviation `logStandardDeviation` and mean `ln(scale)`.
+  ## Matches `scipy.stats.lognorm(logStandardDeviation, scale=scale)`, where
+  ## scipy calls `logStandardDeviation` the shape parameter `s`.
+  requireValidLogNormalParameters(logStandardDeviation, scale)
+  if value <= 0.0:
+    return 0.0
+  let zScore = ln(value / scale) / logStandardDeviation
+  result = exp(-0.5 * zScore * zScore) / (logStandardDeviation * value * sqrt(2.0 * PI))
+
+proc logNormalCdf*(value: float, logStandardDeviation: float, scale = 1.0): float =
+  ## Matches `scipy.stats.lognorm(logStandardDeviation, scale=scale).cdf`.
+  requireValidLogNormalParameters(logStandardDeviation, scale)
+  if value <= 0.0:
+    return 0.0
+  let zScore = ln(value / scale) / logStandardDeviation
+  result = 0.5 * erfc(-zScore / sqrt(2.0))
+
+proc logNormalSurvival*(value: float, logStandardDeviation: float, scale = 1.0): float =
+  ## Matches `scipy.stats.lognorm(logStandardDeviation, scale=scale).sf`.
+  requireValidLogNormalParameters(logStandardDeviation, scale)
+  if value <= 0.0:
+    return 1.0
+  let zScore = ln(value / scale) / logStandardDeviation
+  result = 0.5 * erfc(zScore / sqrt(2.0))
+
+proc logNormalQuantile*(
+    probability: float, logStandardDeviation: float, scale = 1.0
+): float =
+  ## Matches `scipy.stats.lognorm(logStandardDeviation, scale=scale).ppf`.
+  requireProbability(probability)
+  requireValidLogNormalParameters(logStandardDeviation, scale)
+  result = scale * exp(logStandardDeviation * standardNormalQuantile(probability))
+
+# ---------------------------------------------------------------------------
+# Weibull distribution
+# ---------------------------------------------------------------------------
+
+proc requireValidWeibullParameters(shape, scale: float) =
+  requirePositive(shape, "shape")
+  requirePositive(scale, "scale")
+
+proc weibullPdf*(value: float, shape: float, scale = 1.0): float =
+  ## The Weibull distribution with the given `shape` and `scale`, matching
+  ## `scipy.stats.weibull_min(shape, scale=scale)`. Its cdf is
+  ## `1 - exp(-(value / scale) ^ shape)`.
+  requireValidWeibullParameters(shape, scale)
+  if value < 0.0:
+    return 0.0
+  if value == 0.0:
+    if shape < 1.0:
+      return Inf
+    elif shape == 1.0:
+      return 1.0 / scale
+    else:
+      return 0.0
+  # Infinity would give Inf - Inf in the formula below.
+  if value == Inf:
+    return 0.0
+  let scaledValue = value / scale
+  let logDensity =
+    ln(shape / scale) + (shape - 1.0) * ln(scaledValue) - pow(scaledValue, shape)
+  result = exp(logDensity)
+
+proc weibullCdf*(value: float, shape: float, scale = 1.0): float =
+  ## Matches `scipy.stats.weibull_min(shape, scale=scale).cdf`.
+  requireValidWeibullParameters(shape, scale)
+  if value <= 0.0:
+    return 0.0
+  result = -expm1(-pow(value / scale, shape))
+
+proc weibullSurvival*(value: float, shape: float, scale = 1.0): float =
+  ## Matches `scipy.stats.weibull_min(shape, scale=scale).sf`.
+  requireValidWeibullParameters(shape, scale)
+  if value <= 0.0:
+    return 1.0
+  result = exp(-pow(value / scale, shape))
+
+proc weibullQuantile*(probability: float, shape: float, scale = 1.0): float =
+  ## Matches `scipy.stats.weibull_min(shape, scale=scale).ppf`.
+  requireProbability(probability)
+  requireValidWeibullParameters(shape, scale)
+  if probability == 1.0:
+    return Inf
+  result = scale * pow(-log1p(-probability), 1.0 / shape)
+
+# ---------------------------------------------------------------------------
+# Cauchy distribution
+# ---------------------------------------------------------------------------
+
+proc standardCauchyCdf(zScore: float): float =
+  if zScore < 0.0:
+    # 0.5 + atan(z) / pi would cancel in the lower tail; for z < 0 it equals
+    # atan(-1 / z) / pi, which keeps full precision.
+    result = arctan(-1.0 / zScore) / PI
+  else:
+    result = 0.5 + arctan(zScore) / PI
+
+proc cauchyPdf*(value: float, location = 0.0, scale = 1.0): float =
+  ## The Cauchy distribution centred on `location`, matching
+  ## `scipy.stats.cauchy(location, scale)`.
+  requirePositive(scale, "scale")
+  let zScore = (value - location) / scale
+  result = 1.0 / (PI * scale * (1.0 + zScore * zScore))
+
+proc cauchyCdf*(value: float, location = 0.0, scale = 1.0): float =
+  ## Matches `scipy.stats.cauchy(location, scale).cdf`.
+  requirePositive(scale, "scale")
+  result = standardCauchyCdf((value - location) / scale)
+
+proc cauchySurvival*(value: float, location = 0.0, scale = 1.0): float =
+  ## Matches `scipy.stats.cauchy(location, scale).sf`.
+  requirePositive(scale, "scale")
+  # The distribution is symmetric about its location.
+  result = standardCauchyCdf((location - value) / scale)
+
+proc cauchyQuantile*(probability: float, location = 0.0, scale = 1.0): float =
+  ## Matches `scipy.stats.cauchy(location, scale).ppf`. In the tails it uses
+  ## `-1 / tan(pi * probability)` rather than `tan(pi * (probability - 0.5))`,
+  ## where the subtraction would lose the digits of a tiny probability.
+  requireProbability(probability)
+  requirePositive(scale, "scale")
+  if probability == 0.0:
+    return -Inf
+  if probability == 1.0:
+    return Inf
+  var standardQuantile: float
+  if probability < 0.25:
+    # tan(pi * (p - 0.5)) = -1 / tan(pi * p)
+    standardQuantile = -1.0 / tan(PI * probability)
+  elif probability > 0.75:
+    standardQuantile = 1.0 / tan(PI * (1.0 - probability))
+  else:
+    standardQuantile = tan(PI * (probability - 0.5))
+  result = location + scale * standardQuantile
 
 # ---------------------------------------------------------------------------
 # Binomial distribution
@@ -532,6 +835,211 @@ proc poissonSurvival*(count: int, rate: float): float =
   result = regularizedLowerIncompleteGamma(float(count + 1), rate)
 
 # ---------------------------------------------------------------------------
+# Negative binomial distribution
+# ---------------------------------------------------------------------------
+
+proc requireValidNegativeBinomialParameters(successes, probability: float) =
+  requirePositive(successes, "successes")
+  requireProbability(probability)
+  if probability == 0.0:
+    raise newException(ValueError, "probability must be greater than 0")
+
+proc negativeBinomialPmf*(failures: int, successes, probability: float): float =
+  ## Probability of exactly `failures` failures before the `successes`-th
+  ## success, in independent trials that each succeed with `probability`.
+  ## Matches `scipy.stats.nbinom(successes, probability).pmf(failures)`.
+  ## Like scipy, `successes` need not be a whole number.
+  requireValidNegativeBinomialParameters(successes, probability)
+  if failures < 0:
+    return 0.0
+  # Handle this edge separately to avoid evaluating 0 * ln(0).
+  if probability == 1.0:
+    return (if failures == 0: 1.0 else: 0.0)
+  let failureCount = float(failures)
+  let logBinomialCoefficient =
+    lgamma(failureCount + successes) - lgamma(successes) - lgamma(failureCount + 1.0)
+  result = exp(
+    logBinomialCoefficient + successes * ln(probability) +
+      failureCount * log1p(-probability)
+  )
+
+proc negativeBinomialCdf*(failures: int, successes, probability: float): float =
+  ## Probability of at most `failures` failures before the `successes`-th
+  ## success. Matches `scipy.stats.nbinom(successes, probability).cdf`.
+  requireValidNegativeBinomialParameters(successes, probability)
+  if failures < 0:
+    return 0.0
+  # Standard identity linking the negative binomial cdf to the incomplete
+  # beta function.
+  result = regularizedIncompleteBeta(
+    successes, float(failures + 1), probability, 1.0 - probability
+  )
+
+proc negativeBinomialSurvival*(failures: int, successes, probability: float): float =
+  ## Probability of more than `failures` failures before the `successes`-th
+  ## success. Matches `scipy.stats.nbinom(successes, probability).sf`.
+  requireValidNegativeBinomialParameters(successes, probability)
+  if failures < 0:
+    return 1.0
+  # Uses the symmetry I_x(a, b) = 1 - I_(1-x)(b, a) rather than 1 - cdf.
+  result = regularizedIncompleteBeta(
+    float(failures + 1), successes, 1.0 - probability, probability
+  )
+
+# ---------------------------------------------------------------------------
+# Geometric distribution
+# ---------------------------------------------------------------------------
+
+proc requireValidGeometricProbability(probability: float) =
+  requireProbability(probability)
+  if probability == 0.0:
+    raise newException(ValueError, "probability must be greater than 0")
+
+proc geometricPmf*(trials: int, probability: float): float =
+  ## Probability that the first success happens on trial number `trials`
+  ## (counting from 1), when each trial succeeds with `probability`.
+  ## Matches `scipy.stats.geom(probability).pmf(trials)`.
+  requireValidGeometricProbability(probability)
+  if trials < 1:
+    return 0.0
+  # Handle this edge separately to avoid evaluating 0 * ln(0).
+  if probability == 1.0:
+    return (if trials == 1: 1.0 else: 0.0)
+  result = probability * exp(float(trials - 1) * log1p(-probability))
+
+proc geometricCdf*(trials: int, probability: float): float =
+  ## Probability that the first success happens on or before trial number
+  ## `trials`. Matches `scipy.stats.geom(probability).cdf(trials)`.
+  requireValidGeometricProbability(probability)
+  if trials < 1:
+    return 0.0
+  if probability == 1.0:
+    return 1.0
+  result = -expm1(float(trials) * log1p(-probability))
+
+proc geometricSurvival*(trials: int, probability: float): float =
+  ## Probability that the first success happens after trial number
+  ## `trials`. Matches `scipy.stats.geom(probability).sf(trials)`.
+  requireValidGeometricProbability(probability)
+  if trials < 1:
+    return 1.0
+  if probability == 1.0:
+    return 0.0
+  result = exp(float(trials) * log1p(-probability))
+
+# ---------------------------------------------------------------------------
+# Hypergeometric distribution
+# ---------------------------------------------------------------------------
+
+proc requireValidHypergeometricParameters(populationSize, successStates, draws: int) =
+  if populationSize < 0:
+    raise newException(ValueError, "populationSize must not be negative")
+  if successStates < 0 or successStates > populationSize:
+    raise newException(ValueError, "successStates must be between 0 and populationSize")
+  if draws < 0 or draws > populationSize:
+    raise newException(ValueError, "draws must be between 0 and populationSize")
+
+proc logBinomialCoefficient(total, chosen: int): float =
+  ## Returns ln(total choose chosen), for 0 <= chosen <= total. Written as
+  ## -ln(total + 1) - logBeta(total - chosen + 1, chosen + 1): `logBeta`
+  ## combines the lgamma terms without the cancellation error that summing
+  ## three large lgamma values would have.
+  result = -ln(float(total + 1)) - logBeta(float(total - chosen + 1), float(chosen + 1))
+
+proc hypergeometricPmfInSupport(
+    successesDrawn, populationSize, successStates, draws: int
+): float =
+  ## The pmf, for parameters already checked and `successesDrawn` known to be
+  ## possible.
+  let failureStates = populationSize - successStates
+  result = exp(
+    logBinomialCoefficient(successStates, successesDrawn) +
+      logBinomialCoefficient(failureStates, draws - successesDrawn) -
+      logBinomialCoefficient(populationSize, draws)
+  )
+
+proc hypergeometricSumOfPmf(
+    first, last, populationSize, successStates, draws: int
+): float =
+  ## Sum of the pmf from `first` to `last` successes drawn, inclusive.
+  result = 0.0
+  for successesDrawn in first .. last:
+    result +=
+      hypergeometricPmfInSupport(successesDrawn, populationSize, successStates, draws)
+
+proc hypergeometricPmf*(
+    successesDrawn, populationSize, successStates, draws: int
+): float =
+  ## Probability of drawing exactly `successesDrawn` successes when `draws`
+  ## items are drawn without replacement from `populationSize` items, of
+  ## which `successStates` count as successes.
+  ##
+  ## Matches `scipy.stats.hypergeom(M, n, N).pmf(k)` with
+  ## `M = populationSize`, `n = successStates`, `N = draws` and
+  ## `k = successesDrawn`.
+  requireValidHypergeometricParameters(populationSize, successStates, draws)
+  let fewestPossible = max(0, draws - (populationSize - successStates))
+  let mostPossible = min(successStates, draws)
+  if successesDrawn < fewestPossible or successesDrawn > mostPossible:
+    return 0.0
+  result =
+    hypergeometricPmfInSupport(successesDrawn, populationSize, successStates, draws)
+
+proc hypergeometricCdf*(
+    successesDrawn, populationSize, successStates, draws: int
+): float =
+  ## Probability of drawing at most `successesDrawn` successes. Matches
+  ## `scipy.stats.hypergeom(M, n, N).cdf(k)`; see `hypergeometricPmf` for
+  ## the parameter names.
+  requireValidHypergeometricParameters(populationSize, successStates, draws)
+  let fewestPossible = max(0, draws - (populationSize - successStates))
+  let mostPossible = min(successStates, draws)
+  if successesDrawn < fewestPossible:
+    return 0.0
+  if successesDrawn >= mostPossible:
+    return 1.0
+  # Sum the pmf over the tail on the far side of the mean from
+  # `successesDrawn`, which is the smaller of the two sums. Summing the
+  # larger one and subtracting from 1 would lose a tiny result entirely.
+  let mean = float(draws) * float(successStates) / float(populationSize)
+  if float(successesDrawn) < mean:
+    result = hypergeometricSumOfPmf(
+      fewestPossible, successesDrawn, populationSize, successStates, draws
+    )
+  else:
+    result =
+      1.0 -
+      hypergeometricSumOfPmf(
+        successesDrawn + 1, mostPossible, populationSize, successStates, draws
+      )
+
+proc hypergeometricSurvival*(
+    successesDrawn, populationSize, successStates, draws: int
+): float =
+  ## Probability of drawing more than `successesDrawn` successes. Matches
+  ## `scipy.stats.hypergeom(M, n, N).sf(k)`; see `hypergeometricPmf` for the
+  ## parameter names.
+  requireValidHypergeometricParameters(populationSize, successStates, draws)
+  let fewestPossible = max(0, draws - (populationSize - successStates))
+  let mostPossible = min(successStates, draws)
+  if successesDrawn < fewestPossible:
+    return 1.0
+  if successesDrawn >= mostPossible:
+    return 0.0
+  # As in hypergeometricCdf, sum whichever tail is smaller.
+  let mean = float(draws) * float(successStates) / float(populationSize)
+  if float(successesDrawn) < mean:
+    result =
+      1.0 -
+      hypergeometricSumOfPmf(
+        fewestPossible, successesDrawn, populationSize, successStates, draws
+      )
+  else:
+    result = hypergeometricSumOfPmf(
+      successesDrawn + 1, mostPossible, populationSize, successStates, draws
+    )
+
+# ---------------------------------------------------------------------------
 # Array versions: apply the scalar proc to every element of a num array.
 # ---------------------------------------------------------------------------
 
@@ -558,7 +1066,12 @@ proc normalQuantile*(
 proc studentTPdf*[T: SomeNumber](
     values: NDArray[T], degreesOfFreedom: float
 ): NDArray[float] =
-  values.mapIt(studentTPdf(float(it), degreesOfFreedom))
+  # The normaliser is computed once here; each element still checks the
+  # parameter, so invalid parameters raise exactly as the scalar proc does.
+  let logNormaliser = studentTLogNormaliser(degreesOfFreedom)
+  values.mapIt(
+    studentTPdfGivenLogNormaliser(float(it), degreesOfFreedom, logNormaliser)
+  )
 
 proc studentTCdf*[T: SomeNumber](
     values: NDArray[T], degreesOfFreedom: float
@@ -578,7 +1091,10 @@ proc studentTQuantile*(
 proc chiSquaredPdf*[T: SomeNumber](
     values: NDArray[T], degreesOfFreedom: float
 ): NDArray[float] =
-  values.mapIt(chiSquaredPdf(float(it), degreesOfFreedom))
+  let logNormaliser = chiSquaredLogNormaliser(degreesOfFreedom)
+  values.mapIt(
+    chiSquaredPdfGivenLogNormaliser(float(it), degreesOfFreedom, logNormaliser)
+  )
 
 proc chiSquaredCdf*[T: SomeNumber](
     values: NDArray[T], degreesOfFreedom: float
@@ -598,7 +1114,13 @@ proc chiSquaredQuantile*(
 proc fPdf*[T: SomeNumber](
     values: NDArray[T], numeratorDegreesOfFreedom, denominatorDegreesOfFreedom: float
 ): NDArray[float] =
-  values.mapIt(fPdf(float(it), numeratorDegreesOfFreedom, denominatorDegreesOfFreedom))
+  let logNormaliser =
+    fLogNormaliser(numeratorDegreesOfFreedom, denominatorDegreesOfFreedom)
+  values.mapIt(
+    fPdfGivenLogNormaliser(
+      float(it), numeratorDegreesOfFreedom, denominatorDegreesOfFreedom, logNormaliser
+    )
+  )
 
 proc fCdf*[T: SomeNumber](
     values: NDArray[T], numeratorDegreesOfFreedom, denominatorDegreesOfFreedom: float
@@ -619,6 +1141,46 @@ proc fQuantile*(
   probabilities.mapIt(
     fQuantile(it, numeratorDegreesOfFreedom, denominatorDegreesOfFreedom)
   )
+
+proc gammaPdf*[T: SomeNumber](
+    values: NDArray[T], shape: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(gammaPdf(float(it), shape, scale))
+
+proc gammaCdf*[T: SomeNumber](
+    values: NDArray[T], shape: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(gammaCdf(float(it), shape, scale))
+
+proc gammaSurvival*[T: SomeNumber](
+    values: NDArray[T], shape: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(gammaSurvival(float(it), shape, scale))
+
+proc gammaQuantile*(
+    probabilities: NDArray[float], shape: float, scale = 1.0
+): NDArray[float] =
+  probabilities.mapIt(gammaQuantile(it, shape, scale))
+
+proc betaPdf*[T: SomeNumber](
+    values: NDArray[T], shapeA, shapeB: float
+): NDArray[float] =
+  values.mapIt(betaPdf(float(it), shapeA, shapeB))
+
+proc betaCdf*[T: SomeNumber](
+    values: NDArray[T], shapeA, shapeB: float
+): NDArray[float] =
+  values.mapIt(betaCdf(float(it), shapeA, shapeB))
+
+proc betaSurvival*[T: SomeNumber](
+    values: NDArray[T], shapeA, shapeB: float
+): NDArray[float] =
+  values.mapIt(betaSurvival(float(it), shapeA, shapeB))
+
+proc betaQuantile*(
+    probabilities: NDArray[float], shapeA, shapeB: float
+): NDArray[float] =
+  probabilities.mapIt(betaQuantile(it, shapeA, shapeB))
 
 proc uniformPdf*[T: SomeNumber](
     values: NDArray[T], lower = 0.0, upper = 1.0
@@ -677,3 +1239,102 @@ proc poissonCdf*(counts: NDArray[int], rate: float): NDArray[float] =
 
 proc poissonSurvival*(counts: NDArray[int], rate: float): NDArray[float] =
   counts.mapIt(poissonSurvival(it, rate))
+
+proc logNormalPdf*[T: SomeNumber](
+    values: NDArray[T], logStandardDeviation: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(logNormalPdf(float(it), logStandardDeviation, scale))
+
+proc logNormalCdf*[T: SomeNumber](
+    values: NDArray[T], logStandardDeviation: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(logNormalCdf(float(it), logStandardDeviation, scale))
+
+proc logNormalSurvival*[T: SomeNumber](
+    values: NDArray[T], logStandardDeviation: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(logNormalSurvival(float(it), logStandardDeviation, scale))
+
+proc logNormalQuantile*(
+    probabilities: NDArray[float], logStandardDeviation: float, scale = 1.0
+): NDArray[float] =
+  probabilities.mapIt(logNormalQuantile(it, logStandardDeviation, scale))
+
+proc weibullPdf*[T: SomeNumber](
+    values: NDArray[T], shape: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(weibullPdf(float(it), shape, scale))
+
+proc weibullCdf*[T: SomeNumber](
+    values: NDArray[T], shape: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(weibullCdf(float(it), shape, scale))
+
+proc weibullSurvival*[T: SomeNumber](
+    values: NDArray[T], shape: float, scale = 1.0
+): NDArray[float] =
+  values.mapIt(weibullSurvival(float(it), shape, scale))
+
+proc weibullQuantile*(
+    probabilities: NDArray[float], shape: float, scale = 1.0
+): NDArray[float] =
+  probabilities.mapIt(weibullQuantile(it, shape, scale))
+
+proc cauchyPdf*[T: SomeNumber](
+    values: NDArray[T], location = 0.0, scale = 1.0
+): NDArray[float] =
+  values.mapIt(cauchyPdf(float(it), location, scale))
+
+proc cauchyCdf*[T: SomeNumber](
+    values: NDArray[T], location = 0.0, scale = 1.0
+): NDArray[float] =
+  values.mapIt(cauchyCdf(float(it), location, scale))
+
+proc cauchySurvival*[T: SomeNumber](
+    values: NDArray[T], location = 0.0, scale = 1.0
+): NDArray[float] =
+  values.mapIt(cauchySurvival(float(it), location, scale))
+
+proc cauchyQuantile*(
+    probabilities: NDArray[float], location = 0.0, scale = 1.0
+): NDArray[float] =
+  probabilities.mapIt(cauchyQuantile(it, location, scale))
+
+proc negativeBinomialPmf*(
+    failures: NDArray[int], successes, probability: float
+): NDArray[float] =
+  failures.mapIt(negativeBinomialPmf(it, successes, probability))
+
+proc negativeBinomialCdf*(
+    failures: NDArray[int], successes, probability: float
+): NDArray[float] =
+  failures.mapIt(negativeBinomialCdf(it, successes, probability))
+
+proc negativeBinomialSurvival*(
+    failures: NDArray[int], successes, probability: float
+): NDArray[float] =
+  failures.mapIt(negativeBinomialSurvival(it, successes, probability))
+
+proc geometricPmf*(trials: NDArray[int], probability: float): NDArray[float] =
+  trials.mapIt(geometricPmf(it, probability))
+
+proc geometricCdf*(trials: NDArray[int], probability: float): NDArray[float] =
+  trials.mapIt(geometricCdf(it, probability))
+
+proc geometricSurvival*(trials: NDArray[int], probability: float): NDArray[float] =
+  trials.mapIt(geometricSurvival(it, probability))
+
+proc hypergeometricPmf*(
+    successesDrawn: NDArray[int], populationSize, successStates, draws: int
+): NDArray[float] =
+  successesDrawn.mapIt(hypergeometricPmf(it, populationSize, successStates, draws))
+
+proc hypergeometricCdf*(
+    successesDrawn: NDArray[int], populationSize, successStates, draws: int
+): NDArray[float] =
+  successesDrawn.mapIt(hypergeometricCdf(it, populationSize, successStates, draws))
+
+proc hypergeometricSurvival*(
+    successesDrawn: NDArray[int], populationSize, successStates, draws: int
+): NDArray[float] =
+  successesDrawn.mapIt(hypergeometricSurvival(it, populationSize, successStates, draws))
