@@ -22,3 +22,6 @@ jobs:
 
       - name: Run tests
         run: nimble test -y
+
+      - name: Run examples
+        run: nimble examples

@@ -4,4 +4,7 @@ htmldocs/
 tests/*
 !tests/*.nim
 !tests/config.nims
+examples/*
+!examples/*.nim
+!examples/config.nims
 nimble.paths

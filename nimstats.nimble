@@ -6,7 +6,7 @@ description = "Statistics functionality missing from the Nim standard library"
 license = "MIT"
 srcDir = "src"
 
-import std/strutils
+import std/[algorithm, strutils]
 
 # Dependencies
 
@@ -32,3 +32,13 @@ task docs, "Generate HTML documentation in htmldocs/":
       text = text.replace(link, moduleName)
     writeFile(page, text)
   exec "nim buildIndex -o:htmldocs/theindex.html htmldocs"
+
+task examples, "Run every program in examples/":
+  var examplePaths: seq[string]
+  for path in listFiles("examples"):
+    if path.endsWith(".nim"):
+      examplePaths.add(path)
+  examplePaths.sort()
+  for path in examplePaths:
+    echo "=== ", path
+    exec "nim r --hints:off " & path

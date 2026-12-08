@@ -1,4 +1,4 @@
-# nimstats
+# nim-stats
 
 Statistics for Nim, built on [num](https://github.com/Swarchal/nim-num)
 arrays in the way SciPy's stats module is built on NumPy.
@@ -20,6 +20,18 @@ echo studentTQuantile(0.975, 10.0)       # ...and work on plain floats too
 let outcome = independentTTest(data, data + 1.0, alternative = less)
 echo outcome.statistic, " ", outcome.pValue
 ```
+
+More worked examples are in [`examples/`](examples); run them all with
+`nimble examples`, or one with `nim r examples/example3_comparing_groups.nim`:
+
+| Example | Covers |
+| --- | --- |
+| `example1_descriptive` | summary statistics, missing values, statistics per column |
+| `example2_distributions` | probabilities, quantiles, critical values, far tails, discrete distributions |
+| `example3_comparing_groups` | checking assumptions, t-tests and rank tests, effect sizes, ANOVA, multiple comparisons |
+| `example4_categorical` | goodness of fit, contingency tables, Fisher's exact test |
+| `example5_correlation_regression` | correlation tests, simple and multiple regression |
+| `example6_resampling` | random samples, bootstrap, permutation and Kolmogorov-Smirnov tests |
 
 ## Contents
 
