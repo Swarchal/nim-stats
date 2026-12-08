@@ -129,28 +129,35 @@ proc hasConstantColumn(design: NDArray[float]): bool =
       return true
   return false
 
-proc buildDesignMatrix[T, U: SomeNumber](
-    predictors: NDArray[T], response: NDArray[U], addIntercept: bool, procName: string
+proc designFromPredictors[T: SomeNumber](
+    predictors: NDArray[T], addIntercept: bool, procName: string
 ): NDArray[float] =
   ## The n x p design matrix: the predictors as float columns (a 1-d array
   ## is one column), after a column of ones when `addIntercept` is true.
-  ## Checks the shapes, and that there are more observations than
-  ## coefficients.
   if predictors.ndim notin [1, 2]:
     raise newException(ValueError, procName & " requires 1-d or 2-d predictors")
-  if response.ndim != 1:
-    raise newException(ValueError, procName & " requires a 1-d response")
   var predictorMatrix = predictors.astype(float)
   if predictorMatrix.ndim == 1:
     predictorMatrix = predictorMatrix.reshape(predictorMatrix.size, 1)
-  let observationCount = predictorMatrix.shape[0]
+  result = predictorMatrix
+  if addIntercept:
+    let observationCount = predictorMatrix.shape[0]
+    result = concat([ones[float](observationCount, 1), predictorMatrix], axis = 1)
+
+proc buildDesignMatrix[T, U: SomeNumber](
+    predictors: NDArray[T], response: NDArray[U], addIntercept: bool, procName: string
+): NDArray[float] =
+  ## The design matrix for fitting, as `designFromPredictors`. Also checks
+  ## the response's shape, and that there are more observations than
+  ## coefficients.
+  if response.ndim != 1:
+    raise newException(ValueError, procName & " requires a 1-d response")
+  result = designFromPredictors(predictors, addIntercept, procName)
+  let observationCount = result.shape[0]
   if response.size != observationCount:
     raise newException(
       ValueError, procName & " requires one response value per row of predictors"
     )
-  result = predictorMatrix
-  if addIntercept:
-    result = concat([ones[float](observationCount, 1), predictorMatrix], axis = 1)
   if observationCount <= result.shape[1]:
     raise newException(
       ValueError, procName & " requires more observations than coefficients"
@@ -263,6 +270,8 @@ type
     perfectSeparation*: bool
       ## for `logisticRegression`, true when the fitted probabilities match
       ## every response, so the coefficients are not meaningful
+    family: ModelFamily
+    hasAddedIntercept: bool
 
   ModelFamily = enum
     ## The response distribution, each with its canonical link function.
@@ -341,6 +350,7 @@ proc fitGeneralizedLinearModel(
     design: NDArray[float],
     responseValues: NDArray[float],
     family: ModelFamily,
+    addIntercept: bool,
     maxIterations: int,
     tolerance: float,
 ): GeneralizedLinearModelResult =
@@ -348,7 +358,7 @@ proc fitGeneralizedLinearModel(
   ## least-squares fit of a linearised response, repeated until the deviance
   ## changes by no more than `tolerance`, as statsmodels' `GLM.fit` does.
   # Nim does not apply the field defaults to `result` by itself.
-  result = GeneralizedLinearModelResult()
+  result = GeneralizedLinearModelResult(family: family, hasAddedIntercept: addIntercept)
   let observationCount = design.shape[0]
   let coefficientCount = design.shape[1]
   let response = responseValues.toSeq()
@@ -420,8 +430,10 @@ proc fitGeneralizedLinearModel(
         result.perfectSeparation = false
         break
 
-proc nanModelResult(coefficientCount: int): GeneralizedLinearModelResult =
-  result = GeneralizedLinearModelResult()
+proc nanModelResult(
+    coefficientCount: int, family: ModelFamily, addIntercept: bool
+): GeneralizedLinearModelResult =
+  result = GeneralizedLinearModelResult(family: family, hasAddedIntercept: addIntercept)
   let allNaN = full([coefficientCount], NaN)
   result.coefficients = allNaN
   result.standardErrors = allNaN
@@ -459,7 +471,7 @@ proc logisticRegression*[T, U: SomeNumber](
     buildDesignMatrix(predictors, response, addIntercept, "logisticRegression")
   let responseValues = response.astype(float)
   if hasNaN(design) or hasNaN(responseValues):
-    return nanModelResult(design.shape[1])
+    return nanModelResult(design.shape[1], binomialFamily, addIntercept)
   for value in responseValues:
     if value != 0.0 and value != 1.0:
       raise newException(
@@ -467,7 +479,7 @@ proc logisticRegression*[T, U: SomeNumber](
       )
   requireFullColumnRank(design, "logisticRegression")
   result = fitGeneralizedLinearModel(
-    design, responseValues, binomialFamily, maxIterations, tolerance
+    design, responseValues, binomialFamily, addIntercept, maxIterations, tolerance
   )
 
 proc poissonRegression*[T, U: SomeNumber](
@@ -496,7 +508,7 @@ proc poissonRegression*[T, U: SomeNumber](
     buildDesignMatrix(predictors, response, addIntercept, "poissonRegression")
   let responseValues = response.astype(float)
   if hasNaN(design) or hasNaN(responseValues):
-    return nanModelResult(design.shape[1])
+    return nanModelResult(design.shape[1], poissonFamily, addIntercept)
   for value in responseValues:
     if value < 0.0:
       raise newException(
@@ -504,5 +516,43 @@ proc poissonRegression*[T, U: SomeNumber](
       )
   requireFullColumnRank(design, "poissonRegression")
   result = fitGeneralizedLinearModel(
-    design, responseValues, poissonFamily, maxIterations, tolerance
+    design, responseValues, poissonFamily, addIntercept, maxIterations, tolerance
+  )
+
+proc predict*[T: SomeNumber](
+    model: GeneralizedLinearModelResult, predictors: NDArray[T], linear = false
+): NDArray[float] =
+  ## The fitted model's predictions for new observations: probabilities for
+  ## `logisticRegression`, expected counts for `poissonRegression`.
+  ## `predictors` is laid out as for fitting, without the intercept column,
+  ## which is added again if the fit added one. With `linear` true, returns
+  ## the linear predictor `intercept + predictors * coefficients` instead:
+  ## the log-odds, or the log expected count.
+  ##
+  ## Matches statsmodels' `GLMResults.predict(design)`, or
+  ## `predict(design, which="linear")`.
+  ##
+  ## A NaN in a row of `predictors`, or a model fitted to data with a NaN,
+  ## gives NaN. Raises a `ValueError` if the number of predictor columns
+  ## differs from the fit's.
+  let design = designFromPredictors(predictors, model.hasAddedIntercept, "predict")
+  let coefficientCount = model.coefficients.size
+  if coefficientCount == 0:
+    raise newException(ValueError, "predict requires a fitted model")
+  if design.shape[1] != coefficientCount:
+    let predictorCount =
+      if model.hasAddedIntercept:
+        coefficientCount - 1
+      else:
+        coefficientCount
+    raise newException(
+      ValueError,
+      "predict requires " & $predictorCount & " predictor columns, as in the fit",
+    )
+  let linearPredictor = matmul(design, model.coefficients)
+  if linear:
+    return linearPredictor
+  result = linearPredictor.map(
+    proc(value: float): float =
+      meanFromLinearPredictor(model.family, value)
   )

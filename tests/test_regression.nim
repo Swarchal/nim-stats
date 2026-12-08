@@ -280,3 +280,51 @@ suite "poissonRegression":
   test "invalid input":
     expect ValueError:
       discard poissonRegression(x, toNDArray(@[1, 2, -1, 0, 3, 2, 1, 4]))
+
+suite "predict":
+  test "logistic regression":
+    let fit = logisticRegression(hoursStudied, passedExam)
+    let newHours = toNDArray(@[1.0, 2.5, 4.0])
+    checkArray(
+      fit.predict(newHours),
+      @[0.07089195990653115, 0.42162653476143125, 0.8744475023849863],
+    )
+    checkArray(
+      fit.predict(newHours, linear = true),
+      @[-2.5730680026104005, -0.31609986016334535, 1.9408682822837093],
+    )
+
+  test "without an intercept":
+    let fit = logisticRegression(hoursStudied - 3.0, passedExam, addIntercept = false)
+    checkArray(
+      fit.predict(toNDArray(@[-2.0, -0.5, 1.0])),
+      @[0.05706148728421981, 0.33154225540563803, 0.8025701339650732],
+    )
+
+  test "Poisson regression with two predictors":
+    let fit =
+      poissonRegression(stack([exposure, alternatingFlag], axis = 1), eventCounts)
+    checkArray(
+      fit.predict(toNDArray(@[@[1.0, 0.0], @[6.0, 1.0]])),
+      @[1.2798781155426917, 16.554916048357626],
+    )
+
+  test "integer predictors":
+    let fit = poissonRegression(exposure, eventCounts)
+    check closeTo(fit.predict(toNDArray(@[2]))[0], fit.predict(toNDArray(@[2.0]))[0])
+
+  test "NaN propagates":
+    let fit = logisticRegression(hoursStudied, passedExam)
+    let predictions = fit.predict(toNDArray(@[1.0, NaN]))
+    check not predictions[0].isNaN
+    check predictions[1].isNaN
+    var withNaN = hoursStudied.copy()
+    withNaN[0] = NaN
+    check logisticRegression(withNaN, passedExam).predict(toNDArray(@[1.0]))[0].isNaN
+
+  test "invalid input":
+    let fit = poissonRegression(exposure, eventCounts)
+    expect ValueError:
+      discard fit.predict(toNDArray(@[@[1.0, 0.0]]))
+    expect ValueError:
+      discard GeneralizedLinearModelResult().predict(toNDArray(@[1.0]))

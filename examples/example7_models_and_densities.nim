@@ -20,14 +20,14 @@ let passed = toNDArray(@[0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1
 echo "Logistic regression: log-odds of passing = intercept + slope * hours"
 let logistic = logisticRegression(hours, passed)
 let logisticSlope = logistic.coefficients[1]
-let logisticIntercept = logistic.coefficients[0]
 echo &"  slope = {logisticSlope:.3f} (standard error " &
   &"{logistic.standardErrors[1]:.3f}), p = {logistic.pValues[1]:.4f}"
 echo &"  each extra hour multiplies the odds of passing by {exp(logisticSlope):.2f}"
-for studyHours in [1, 3, 5]:
-  let probability =
-    1.0 / (1.0 + exp(-(logisticIntercept + logisticSlope * float(studyHours))))
-  echo &"  chance of passing with {studyHours} h of study: {probability:.2f}"
+let studyHours = toNDArray(@[1, 3, 5])
+let passProbabilities = logistic.predict(studyHours)
+for index in 0 ..< studyHours.size:
+  echo &"  chance of passing with {studyHours[index]} h of study: " &
+    &"{passProbabilities[index]:.2f}"
 echo &"  deviance {logistic.deviance:.2f} against {logistic.nullDeviance:.2f} " &
   &"without predictors; AIC {logistic.aic:.2f}"
 
