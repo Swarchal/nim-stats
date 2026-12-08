@@ -153,3 +153,130 @@ suite "ordinaryLeastSquares":
     let dependent = toNDArray(@[@[1.0, 2.0], @[2.0, 4.0], @[3.0, 6.0], @[4.0, 8.0]])
     expect ValueError:
       discard ordinaryLeastSquares(dependent, toNDArray(@[1.0, 2.0, 2.5, 4.0]))
+
+# Expected values for the generalized linear models were computed with
+# statsmodels.api.GLM (statsmodels 0.15).
+let
+  hoursStudied = toNDArray(
+    @[
+      0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 4.0,
+      4.25, 4.5, 4.75, 5.0, 5.5,
+    ]
+  )
+  passedExam = toNDArray(@[0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1])
+  hoursSlept = toNDArray(
+    @[
+      7.0, 6.5, 8.0, 5.5, 6.0, 7.5, 8.0, 6.0, 7.0, 5.0, 8.5, 6.5, 7.0, 5.5, 6.0, 8.0,
+      7.5, 6.5, 7.0, 8.0,
+    ]
+  )
+  exposure = toNDArray(@[0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5])
+  eventCounts = toNDArray(@[1, 0, 2, 1, 3, 2, 4, 6, 5, 9, 8, 13])
+  alternatingFlag =
+    toNDArray(@[0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0])
+
+proc checkArray(actual: NDArray[float], expected: seq[float], tolerance = 1e-7) =
+  check actual.size == expected.len
+  for index in 0 ..< expected.len:
+    check closeTo(actual[index], expected[index], tolerance)
+
+suite "logisticRegression":
+  test "one predictor":
+    let fit = logisticRegression(hoursStudied, passedExam)
+    check fit.converged
+    checkArray(fit.coefficients, @[-4.077713430908437, 1.5046454282980366])
+    checkArray(fit.standardErrors, @[1.760984311527102, 0.628716480438916])
+    checkArray(fit.zStatistics, @[-2.3155875973547424, 2.393201824847381])
+    checkArray(fit.pValues, @[0.02058079667783019, 0.01670205083971208])
+    check closeTo(fit.deviance, 16.059756928689346, 1e-9)
+    check closeTo(fit.nullDeviance, 27.72588722239781, 1e-12)
+    check closeTo(fit.logLikelihood, -8.029878464344673, 1e-9)
+    check closeTo(fit.aic, 20.059756928689346, 1e-9)
+    check fit.residualDegreesOfFreedom == 18.0
+
+  test "two predictors, close to separation":
+    let fit =
+      logisticRegression(stack([hoursStudied, hoursSlept], axis = 1), passedExam)
+    check fit.converged
+    checkArray(
+      fit.coefficients, @[-65.10161341774183, 6.29842870196093, 7.096595778609959], 1e-5
+    )
+    checkArray(
+      fit.standardErrors,
+      @[49.83862879608166, 4.500981731122899, 5.62915111514156],
+      1e-5,
+    )
+    checkArray(
+      fit.pValues, @[0.19146820548289034, 0.16170939014510133, 0.20742175818053], 1e-5
+    )
+    check closeTo(fit.deviance, 5.587938956806593, 1e-6)
+
+  test "without an intercept":
+    let fit = logisticRegression(hoursStudied - 3.0, passedExam, addIntercept = false)
+    checkArray(fit.coefficients, @[1.402435832943265])
+    checkArray(fit.standardErrors, @[0.5753501286719511])
+    check closeTo(fit.deviance, 16.50789667630696, 1e-9)
+    check closeTo(fit.nullDeviance, 27.72588722239781, 1e-12)
+    check closeTo(fit.aic, 18.507896676306956, 1e-9)
+
+  test "perfect separation":
+    check not logisticRegression(hoursStudied, passedExam).perfectSeparation
+    let separated = toNDArray(@[0, 0, 0, 0, 1, 1, 1, 1])
+    check logisticRegression(x, separated).perfectSeparation
+
+  test "stops after maxIterations":
+    let fit = logisticRegression(hoursStudied, passedExam, maxIterations = 2)
+    check not fit.converged
+    check fit.iterations == 2
+
+  test "NaN propagates":
+    var withNaN = hoursStudied.copy()
+    withNaN[3] = NaN
+    let fit = logisticRegression(withNaN, passedExam)
+    check fit.coefficients.size == 2
+    check fit.coefficients[0].isNaN
+    check fit.pValues[1].isNaN
+    check fit.deviance.isNaN
+
+  test "invalid input":
+    expect ValueError:
+      discard logisticRegression(x, toNDArray(@[0, 1, 2, 0, 1, 0, 1, 0]))
+    expect ValueError:
+      discard logisticRegression(x, toNDArray(@[0, 1, 0]))
+    expect ValueError:
+      discard logisticRegression(
+        stack([x, x * 2.0], axis = 1), toNDArray(@[0, 1, 0, 1, 1, 0, 1, 0])
+      )
+
+suite "poissonRegression":
+  test "one predictor":
+    let fit = poissonRegression(exposure, eventCounts)
+    check fit.converged
+    checkArray(fit.coefficients, @[-0.24080408352874172, 0.5054603559761683])
+    checkArray(fit.standardErrors, @[0.4161213811206122, 0.09674266111716337])
+    checkArray(fit.zStatistics, @[-0.5786871198020584, 5.224792766078804])
+    checkArray(fit.pValues, @[5.6280030845637929e-01, 1.7435026503080874e-07])
+    check closeTo(fit.deviance, 4.442233921020446, 1e-9)
+    check closeTo(fit.nullDeviance, 37.89213032161669, 1e-12)
+    check closeTo(fit.logLikelihood, -19.736317225221264, 1e-9)
+    check closeTo(fit.aic, 43.47263445044253, 1e-9)
+
+  test "two predictors":
+    let fit =
+      poissonRegression(stack([exposure, alternatingFlag], axis = 1), eventCounts)
+    checkArray(
+      fit.coefficients, @[-0.25577409554362274, 0.5025389467089518, 0.04722351520152035]
+    )
+    checkArray(
+      fit.standardErrors, @[0.4251367049640184, 0.09807092430188073, 0.2795367627811423]
+    )
+    checkArray(
+      fit.pValues,
+      @[5.474218646924741e-01, 2.987403686556601e-07, 8.658478470959027e-01],
+    )
+    check closeTo(fit.deviance, 4.413635944441503, 1e-9)
+    check closeTo(fit.aic, 45.44403647386358, 1e-9)
+
+  test "invalid input":
+    expect ValueError:
+      discard poissonRegression(x, toNDArray(@[1, 2, -1, 0, 3, 2, 1, 4]))

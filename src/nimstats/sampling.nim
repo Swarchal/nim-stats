@@ -173,6 +173,26 @@ proc fSample*(
     draws[index] = numerator / denominator
   result = toNDArray(draws)
 
+proc multivariateNormalSample*(
+    count: int, mean, covariance: NDArray[float]
+): NDArray[float] =
+  ## `count` draws from a multivariate normal distribution, one per row of
+  ## the count x d result: `mean + L z`, where `L` is the Cholesky factor of
+  ## `covariance` and `z` holds independent standard normal draws. Like
+  ## `scipy.stats.multivariate_normal.rvs`. The results are random.
+  ##
+  ## Raises a `ValueError` if `covariance` is not a symmetric
+  ## positive-definite d x d matrix, for a `mean` of length d.
+  requireValidCount(count, "multivariateNormalSample")
+  let lowerFactor =
+    covarianceCholeskyFactor(mean, covariance, "multivariateNormalSample")
+  let dimension = mean.size
+  var standardDraws = newSeq[float](count * dimension)
+  for index in 0 ..< standardDraws.len:
+    standardDraws[index] = drawStandardNormal()
+  let standardRows = toNDArray(standardDraws).reshape(count, dimension)
+  result = matmul(standardRows, lowerFactor.transpose()) + mean.reshape(1, dimension)
+
 proc gammaSample*(count: int, shape: float, scale = 1.0): NDArray[float] =
   ## `count` draws from a gamma distribution, by the method of Marsaglia and
   ## Tsang. Like `scipy.stats.gamma.rvs`. The results are random.

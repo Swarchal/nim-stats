@@ -22,3 +22,31 @@ proc requirePairedValues*[T](x, y: NDArray[T], minimumSize: int, procName: strin
     raise newException(
       ValueError, procName & " requires at least " & $minimumSize & " pairs of values"
     )
+
+proc covarianceCholeskyFactor*(
+    mean, covariance: NDArray[float], procName: string
+): NDArray[float] =
+  ## Checks that `covariance` is a symmetric positive-definite d x d matrix
+  ## for a 1-d `mean` of length d, raising a `ValueError` naming `procName`
+  ## if not, and returns its lower-triangular Cholesky factor.
+  if mean.ndim != 1:
+    raise newException(ValueError, procName & " requires a 1-d mean")
+  let dimension = mean.size
+  if covariance.ndim != 2 or covariance.shape[0] != dimension or
+      covariance.shape[1] != dimension:
+    raise newException(
+      ValueError,
+      procName & " requires a " & $dimension & " x " & $dimension &
+        " covariance to match the mean",
+    )
+  for row in 0 ..< dimension:
+    for column in 0 ..< row:
+      let above = covariance[column, row]
+      let below = covariance[row, column]
+      if abs(above - below) > 1e-10 * max(abs(above), abs(below)):
+        raise newException(ValueError, procName & " requires a symmetric covariance")
+  try:
+    result = cholesky(covariance)
+  except ValueError:
+    raise
+      newException(ValueError, procName & " requires a positive-definite covariance")

@@ -1,8 +1,11 @@
-## Linear regression.
+## Linear and generalized linear regression.
 ##
 ## `linearRegression` fits a straight line to paired values, like
 ## `scipy.stats.linregress`. `ordinaryLeastSquares` fits several predictors
 ## at once and reports a t-test for each coefficient, like statsmodels' `OLS`.
+## `logisticRegression` (0/1 responses) and `poissonRegression` (counts) are
+## generalized linear models, like statsmodels' `GLM` with the binomial and
+## Poisson families.
 ##
 ## ```nim
 ## let fit = linearRegression(hours, scores)
@@ -12,9 +15,9 @@
 ## A NaN in the input makes every result field NaN. Invalid input, such as
 ## too few values or a constant predictor, raises a `ValueError`.
 
-import std/math
+import std/[fenv, math]
 import num
-import ./[alternative, pvalues, validation]
+import ./[alternative, distributions, pvalues, validation]
 
 export Alternative
 
@@ -126,6 +129,49 @@ proc hasConstantColumn(design: NDArray[float]): bool =
       return true
   return false
 
+proc buildDesignMatrix[T, U: SomeNumber](
+    predictors: NDArray[T], response: NDArray[U], addIntercept: bool, procName: string
+): NDArray[float] =
+  ## The n x p design matrix: the predictors as float columns (a 1-d array
+  ## is one column), after a column of ones when `addIntercept` is true.
+  ## Checks the shapes, and that there are more observations than
+  ## coefficients.
+  if predictors.ndim notin [1, 2]:
+    raise newException(ValueError, procName & " requires 1-d or 2-d predictors")
+  if response.ndim != 1:
+    raise newException(ValueError, procName & " requires a 1-d response")
+  var predictorMatrix = predictors.astype(float)
+  if predictorMatrix.ndim == 1:
+    predictorMatrix = predictorMatrix.reshape(predictorMatrix.size, 1)
+  let observationCount = predictorMatrix.shape[0]
+  if response.size != observationCount:
+    raise newException(
+      ValueError, procName & " requires one response value per row of predictors"
+    )
+  result = predictorMatrix
+  if addIntercept:
+    result = concat([ones[float](observationCount, 1), predictorMatrix], axis = 1)
+  if observationCount <= result.shape[1]:
+    raise newException(
+      ValueError, procName & " requires more observations than coefficients"
+    )
+
+proc requireFullColumnRank(design: NDArray[float], procName: string) =
+  ## Raises a `ValueError` if some column of `design` is a linear combination
+  ## of the others, which leaves the coefficients undetermined.
+  if matrixRank(design) < design.shape[1]:
+    raise newException(
+      ValueError, procName & " requires linearly independent predictor columns"
+    )
+
+proc diagonalOfCrossProductInverse(design: NDArray[float]): NDArray[float] =
+  ## The diagonal of inverse(X'X), for coefficient variances. With X = QR,
+  ## inverse(X'X) = inverse(R) inverse(R)', whose diagonal is the row sums
+  ## of squares of inverse(R). This avoids forming X'X, which squares the
+  ## condition number.
+  let rInverse = inv(qr(design).r)
+  result = sum(rInverse * rInverse, axis = 1)
+
 proc ordinaryLeastSquares*[T, U: SomeNumber](
     predictors: NDArray[T], response: NDArray[U], addIntercept = true
 ): OrdinaryLeastSquaresResult =
@@ -146,30 +192,10 @@ proc ordinaryLeastSquares*[T, U: SomeNumber](
   ## coefficients, or if the predictors are linearly dependent.
   # Nim does not apply the field defaults to `result` by itself.
   result = OrdinaryLeastSquaresResult()
-  if predictors.ndim notin [1, 2]:
-    raise
-      newException(ValueError, "ordinaryLeastSquares requires 1-d or 2-d predictors")
-  if response.ndim != 1:
-    raise newException(ValueError, "ordinaryLeastSquares requires a 1-d response")
-  var predictorMatrix = predictors.astype(float)
-  if predictorMatrix.ndim == 1:
-    predictorMatrix = predictorMatrix.reshape(predictorMatrix.size, 1)
-  let observationCount = predictorMatrix.shape[0]
-  if response.size != observationCount:
-    raise newException(
-      ValueError,
-      "ordinaryLeastSquares requires one response value per row of predictors",
-    )
-
-  var design = predictorMatrix
-  if addIntercept:
-    design = concat([ones[float](observationCount, 1), predictorMatrix], axis = 1)
+  let design =
+    buildDesignMatrix(predictors, response, addIntercept, "ordinaryLeastSquares")
+  let observationCount = design.shape[0]
   let coefficientCount = design.shape[1]
-  if observationCount <= coefficientCount:
-    raise newException(
-      ValueError, "ordinaryLeastSquares requires more observations than coefficients"
-    )
-
   let responseValues = response.astype(float)
   if hasNaN(design) or hasNaN(responseValues):
     let allNaN = full([coefficientCount], NaN)
@@ -178,11 +204,7 @@ proc ordinaryLeastSquares*[T, U: SomeNumber](
     result.tStatistics = allNaN
     result.pValues = allNaN
     return
-
-  if matrixRank(design) < coefficientCount:
-    raise newException(
-      ValueError, "ordinaryLeastSquares requires linearly independent predictor columns"
-    )
+  requireFullColumnRank(design, "ordinaryLeastSquares")
 
   let coefficients = lstsq(design, responseValues)
   let residuals = responseValues - matmul(design, coefficients)
@@ -190,19 +212,14 @@ proc ordinaryLeastSquares*[T, U: SomeNumber](
   let residualDegreesOfFreedom = float(observationCount - coefficientCount)
   let residualVariance = residualSumOfSquares / residualDegreesOfFreedom
 
-  # Var(coefficients) = residual variance * inverse(X'X). With X = QR,
-  # inverse(X'X) = inverse(R) inverse(R)', whose diagonal is the row sums of
-  # squares of inverse(R); this avoids forming X'X, which squares the
-  # condition number.
-  let rInverse = inv(qr(design).r)
-  let coefficientVariances = sum(rInverse * rInverse, axis = 1) * residualVariance
-  let standardErrors = sqrt(coefficientVariances)
+  # Var(coefficients) = residual variance * inverse(X'X)
+  let standardErrors = sqrt(diagonalOfCrossProductInverse(design) * residualVariance)
   let tStatistics = coefficients / standardErrors
   var pValues = newSeq[float](coefficientCount)
   for index in 0 ..< coefficientCount:
     pValues[index] = pValueFromT(tStatistics[index], residualDegreesOfFreedom, twoSided)
 
-  let hasIntercept = addIntercept or hasConstantColumn(predictorMatrix)
+  let hasIntercept = hasConstantColumn(design)
   var totalSumOfSquares: float
   var interceptCount: float
   if hasIntercept:
@@ -223,3 +240,269 @@ proc ordinaryLeastSquares*[T, U: SomeNumber](
     1.0 -
     (float(observationCount) - interceptCount) / residualDegreesOfFreedom *
     (1.0 - result.rSquared)
+
+# ---------------------------------------------------------------------------
+# Generalized linear models
+# ---------------------------------------------------------------------------
+
+type
+  GeneralizedLinearModelResult* = object
+    ## The arrays have one element per coefficient, in the same order as
+    ## `OrdinaryLeastSquaresResult`'s: the intercept first, if added.
+    coefficients*: NDArray[float]
+    standardErrors*: NDArray[float]
+    zStatistics*: NDArray[float]
+    pValues*: NDArray[float] ## two-sided, testing whether each coefficient is zero
+    deviance*: float = NaN
+    nullDeviance*: float = NaN ## the deviance of the model without predictors
+    logLikelihood*: float = NaN
+    aic*: float = NaN ## Akaike information criterion: 2p - 2 logLikelihood
+    residualDegreesOfFreedom*: float = NaN
+    iterations*: int ## iteratively reweighted least squares steps taken
+    converged*: bool
+    perfectSeparation*: bool
+      ## for `logisticRegression`, true when the fitted probabilities match
+      ## every response, so the coefficients are not meaningful
+
+  ModelFamily = enum
+    ## The response distribution, each with its canonical link function.
+    binomialFamily ## logit link
+    poissonFamily ## log link
+
+proc meanFromLinearPredictor(family: ModelFamily, linearPredictor: float): float =
+  ## The inverse of the link function.
+  case family
+  of binomialFamily:
+    # Kept away from 0 and 1, where the logit and the weights break down;
+    # statsmodels clips the same way.
+    result =
+      clamp(1.0 / (1.0 + exp(-linearPredictor)), epsilon(float), 1.0 - epsilon(float))
+  of poissonFamily:
+    result = exp(linearPredictor)
+
+proc linkFunction(family: ModelFamily, mean: float): float =
+  case family
+  of binomialFamily:
+    result = ln(mean / (1.0 - mean))
+  of poissonFamily:
+    result = ln(mean)
+
+proc varianceFunction(family: ModelFamily, mean: float): float =
+  ## The variance of a response with this mean. For a canonical link it is
+  ## also the weight given to the observation in each least-squares step.
+  case family
+  of binomialFamily:
+    result = mean * (1.0 - mean)
+  of poissonFamily:
+    result = mean
+
+proc xLogXOverY(x, y: float): float =
+  ## x ln(x / y), taken as 0 when x is 0.
+  if x == 0.0:
+    result = 0.0
+  else:
+    result = x * ln(x / y)
+
+proc modelDeviance(family: ModelFamily, response, means: seq[float]): float =
+  ## Twice the gap in log-likelihood between a model fitting every response
+  ## exactly and the model with these means.
+  result = 0.0
+  for index in 0 ..< response.len:
+    let observed = response[index]
+    let expected = means[index]
+    case family
+    of binomialFamily:
+      result +=
+        xLogXOverY(observed, expected) + xLogXOverY(1.0 - observed, 1.0 - expected)
+    of poissonFamily:
+      result += xLogXOverY(observed, expected) - (observed - expected)
+  result *= 2.0
+
+proc modelLogLikelihood(family: ModelFamily, response, means: seq[float]): float =
+  result = 0.0
+  for index in 0 ..< response.len:
+    let observed = response[index]
+    let expected = means[index]
+    case family
+    of binomialFamily:
+      result += observed * ln(expected) + (1.0 - observed) * ln(1.0 - expected)
+    of poissonFamily:
+      result += observed * ln(expected) - expected - lgamma(observed + 1.0)
+
+proc startingMean(family: ModelFamily, observed, responseMean: float): float =
+  ## The means the iterations start from, as in statsmodels.
+  case family
+  of binomialFamily:
+    result = (observed + 0.5) / 2.0
+  of poissonFamily:
+    result = (observed + responseMean) / 2.0
+
+proc fitGeneralizedLinearModel(
+    design: NDArray[float],
+    responseValues: NDArray[float],
+    family: ModelFamily,
+    maxIterations: int,
+    tolerance: float,
+): GeneralizedLinearModelResult =
+  ## Iteratively reweighted least squares: each step is a weighted
+  ## least-squares fit of a linearised response, repeated until the deviance
+  ## changes by no more than `tolerance`, as statsmodels' `GLM.fit` does.
+  # Nim does not apply the field defaults to `result` by itself.
+  result = GeneralizedLinearModelResult()
+  let observationCount = design.shape[0]
+  let coefficientCount = design.shape[1]
+  let response = responseValues.toSeq()
+  let responseMean = mean(responseValues)
+
+  var means = newSeq[float](observationCount)
+  var linearPredictor = newSeq[float](observationCount)
+  for index in 0 ..< observationCount:
+    means[index] = startingMean(family, response[index], responseMean)
+    linearPredictor[index] = linkFunction(family, means[index])
+  var deviance = modelDeviance(family, response, means)
+  var coefficients = zeros[float](coefficientCount)
+  var weightedDesign: NDArray[float]
+
+  for iteration in 1 .. maxIterations:
+    var weightRoots = newSeq[float](observationCount)
+    var weightedResponse = newSeq[float](observationCount)
+    for index in 0 ..< observationCount:
+      let weight = varianceFunction(family, means[index])
+      weightRoots[index] = sqrt(weight)
+      let workingResponse =
+        linearPredictor[index] + (response[index] - means[index]) / weight
+      weightedResponse[index] = workingResponse * weightRoots[index]
+    weightedDesign = design * toNDArray(weightRoots).reshape(observationCount, 1)
+    coefficients = lstsq(weightedDesign, toNDArray(weightedResponse))
+    linearPredictor = matmul(design, coefficients).toSeq()
+    for index in 0 ..< observationCount:
+      means[index] = meanFromLinearPredictor(family, linearPredictor[index])
+    let previousDeviance = deviance
+    deviance = modelDeviance(family, response, means)
+    result.iterations = iteration
+    if abs(deviance - previousDeviance) <= tolerance:
+      result.converged = true
+      break
+
+  # The coefficient covariance is inverse(X'WX), with the weights of the
+  # last step, as statsmodels does; for these families the dispersion is
+  # fixed at 1.
+  let standardErrors = sqrt(diagonalOfCrossProductInverse(weightedDesign))
+  let zStatistics = coefficients / standardErrors
+  var pValues = newSeq[float](coefficientCount)
+  for index in 0 ..< coefficientCount:
+    pValues[index] = 2.0 * normalSurvival(abs(zStatistics[index]))
+
+  # The null model has no predictors: the intercept alone if the model has
+  # one, otherwise nothing, so every mean comes from a linear predictor of 0.
+  var nullMeans = newSeq[float](observationCount)
+  for index in 0 ..< observationCount:
+    if hasConstantColumn(design):
+      nullMeans[index] = responseMean
+    else:
+      nullMeans[index] = meanFromLinearPredictor(family, 0.0)
+
+  result.coefficients = coefficients
+  result.standardErrors = standardErrors
+  result.zStatistics = zStatistics
+  result.pValues = toNDArray(pValues)
+  result.deviance = deviance
+  result.nullDeviance = modelDeviance(family, response, nullMeans)
+  result.logLikelihood = modelLogLikelihood(family, response, means)
+  result.aic = 2.0 * float(coefficientCount) - 2.0 * result.logLikelihood
+  result.residualDegreesOfFreedom = float(observationCount - coefficientCount)
+  if family == binomialFamily:
+    # The tolerances of numpy's allclose, which statsmodels uses for its
+    # perfect separation check.
+    result.perfectSeparation = true
+    for index in 0 ..< observationCount:
+      if abs(means[index] - response[index]) > 1e-8 + 1e-5 * response[index]:
+        result.perfectSeparation = false
+        break
+
+proc nanModelResult(coefficientCount: int): GeneralizedLinearModelResult =
+  result = GeneralizedLinearModelResult()
+  let allNaN = full([coefficientCount], NaN)
+  result.coefficients = allNaN
+  result.standardErrors = allNaN
+  result.zStatistics = allNaN
+  result.pValues = allNaN
+
+proc logisticRegression*[T, U: SomeNumber](
+    predictors: NDArray[T],
+    response: NDArray[U],
+    addIntercept = true,
+    maxIterations = 100,
+    tolerance = 1e-8,
+): GeneralizedLinearModelResult =
+  ## Fits the probability that `response` is 1 as
+  ## `1 / (1 + exp(-(intercept + predictors * coefficients)))`, by maximum
+  ## likelihood. `response` holds 0s and 1s; `predictors` is laid out as for
+  ## `ordinaryLeastSquares`. Each coefficient (a change in log-odds) gets a
+  ## standard error, a z statistic and a two-sided p-value from the normal
+  ## distribution.
+  ##
+  ## Matches `statsmodels.api.GLM(response, design,
+  ## family=sm.families.Binomial()).fit()`, where `design` is
+  ## `sm.add_constant(predictors)` when `addIntercept` is true.
+  ##
+  ## When a combination of predictors separates the 0s from the 1s exactly,
+  ## the coefficients grow without bound until the deviance stops changing.
+  ## `perfectSeparation` is then true and the coefficients, standard errors
+  ## and p-values are not meaningful; statsmodels warns in the same case.
+  ##
+  ## A NaN in the input makes every coefficient array NaN. Raises a
+  ## `ValueError` if `response` holds anything other than 0 and 1, if there
+  ## are not more observations than coefficients, or if the predictors are
+  ## linearly dependent.
+  let design =
+    buildDesignMatrix(predictors, response, addIntercept, "logisticRegression")
+  let responseValues = response.astype(float)
+  if hasNaN(design) or hasNaN(responseValues):
+    return nanModelResult(design.shape[1])
+  for value in responseValues:
+    if value != 0.0 and value != 1.0:
+      raise newException(
+        ValueError, "logisticRegression requires a response of 0s and 1s, got " & $value
+      )
+  requireFullColumnRank(design, "logisticRegression")
+  result = fitGeneralizedLinearModel(
+    design, responseValues, binomialFamily, maxIterations, tolerance
+  )
+
+proc poissonRegression*[T, U: SomeNumber](
+    predictors: NDArray[T],
+    response: NDArray[U],
+    addIntercept = true,
+    maxIterations = 100,
+    tolerance = 1e-8,
+): GeneralizedLinearModelResult =
+  ## Fits the expected count of `response` as
+  ## `exp(intercept + predictors * coefficients)`, by maximum likelihood.
+  ## `response` holds counts; `predictors` is laid out as for
+  ## `ordinaryLeastSquares`. Each coefficient (a change in log expected
+  ## count) gets a standard error, a z statistic and a two-sided p-value
+  ## from the normal distribution.
+  ##
+  ## Matches `statsmodels.api.GLM(response, design,
+  ## family=sm.families.Poisson()).fit()`, where `design` is
+  ## `sm.add_constant(predictors)` when `addIntercept` is true.
+  ##
+  ## A NaN in the input makes every coefficient array NaN. Raises a
+  ## `ValueError` if `response` has a negative value, if there are not more
+  ## observations than coefficients, or if the predictors are linearly
+  ## dependent.
+  let design =
+    buildDesignMatrix(predictors, response, addIntercept, "poissonRegression")
+  let responseValues = response.astype(float)
+  if hasNaN(design) or hasNaN(responseValues):
+    return nanModelResult(design.shape[1])
+  for value in responseValues:
+    if value < 0.0:
+      raise newException(
+        ValueError, "poissonRegression requires a non-negative response, got " & $value
+      )
+  requireFullColumnRank(design, "poissonRegression")
+  result = fitGeneralizedLinearModel(
+    design, responseValues, poissonFamily, maxIterations, tolerance
+  )

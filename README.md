@@ -32,6 +32,7 @@ More worked examples are in [`examples/`](examples); run them all with
 | `example4_categorical` | goodness of fit, contingency tables, Fisher's exact test |
 | `example5_correlation_regression` | correlation tests, simple and multiple regression |
 | `example6_resampling` | random samples, bootstrap, permutation and Kolmogorov-Smirnov tests |
+| `example7_models_and_densities` | logistic and Poisson regression, multivariate normal, empirical cdf, kernel density estimate |
 
 ## Contents
 
@@ -43,8 +44,10 @@ More worked examples are in [`examples/`](examples); run them all with
 | `hypothesis` | t-tests (`oneSampleTTest`, `independentTTest`, `pairedTTest`); `chiSquaredGoodnessOfFit`, `chiSquaredIndependence`, `fisherExact`; rank tests (`mannWhitneyU`, `wilcoxonSignedRank`, `kruskalWallis`); `oneWayAnova`; equal variances (`leveneTest`, `bartlettTest`); normality and fit (`shapiroWilk`, `kolmogorovSmirnovTest`, `twoSampleKolmogorovSmirnov`); correlation tests (`pearsonTest`, `spearmanTest`, `kendallTauTest`); `adjustPValues` (Bonferroni, Holm, Benjamini-Hochberg). Exact p-values where scipy uses them |
 | `intervals` | `meanConfidenceInterval`, `meanDifferenceConfidenceInterval`, `pairedMeanDifferenceConfidenceInterval`, `pearsonConfidenceInterval` |
 | `effectsize` | `cohensD`, `hedgesG`, `etaSquared`, `rankBiserialCorrelation` |
-| `regression` | `linearRegression` (like `linregress`), `ordinaryLeastSquares` (like statsmodels OLS) |
-| `sampling` | random samples from each distribution (seeded by `num.seed`), `bootstrapConfidenceInterval` (percentile, basic, BCa), `permutationTest`, `pairedPermutationTest` |
+| `regression` | `linearRegression` (like `linregress`), `ordinaryLeastSquares` (like statsmodels OLS), `logisticRegression` and `poissonRegression` (like statsmodels GLM) |
+| `multivariate` | `multivariateNormalPdf`, `multivariateNormalLogPdf` |
+| `empirical` | `empiricalCdf` (like `scipy.stats.ecdf`), `gaussianKde` (like `gaussian_kde`, 1-d) |
+| `sampling` | random samples from each distribution, including `multivariateNormalSample` (seeded by `num.seed`), `bootstrapConfidenceInterval` (percentile, basic, BCa), `permutationTest`, `pairedPermutationTest` |
 | `arrayutils` | `dropNaN`, `dropNaNPairs`, `reduceAlongAxis` |
 | `kolmogorov` | `kolmogorovSmirnovSurvival`, `smirnovSurvival` (the KS null distributions) |
 | `special` | `regularizedLowerIncompleteGamma`, `regularizedUpperIncompleteGamma`, `regularizedIncompleteBeta`, `logBeta` |

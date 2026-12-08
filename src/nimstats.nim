@@ -17,22 +17,25 @@
 ## - `nimstats/descriptive`: MAD, mode, other means, skewness, kurtosis, ranks
 ## - `nimstats/correlation`: Spearman and Kendall rank correlation
 ## - `nimstats/distributions`: pdf/pmf, cdf and quantile functions
+## - `nimstats/multivariate`: the multivariate normal density
+## - `nimstats/empirical`: empirical cdf and kernel density estimate
 ## - `nimstats/hypothesis`: t-tests, chi-squared and Fisher tests, rank tests,
 ##   ANOVA, equal-variance, normality and Kolmogorov-Smirnov tests,
 ##   correlation tests, p-value adjustment
 ## - `nimstats/intervals`: confidence intervals for means and correlations
 ## - `nimstats/effectsize`: Cohen's d, Hedges' g, eta squared, rank-biserial
-## - `nimstats/regression`: simple linear regression and least squares
+## - `nimstats/regression`: simple linear regression, least squares, logistic
+##   and Poisson regression
 ## - `nimstats/sampling`: random samples, bootstrap intervals, permutation tests
 ## - `nimstats/kolmogorov`: null distributions of the Kolmogorov-Smirnov statistic
 ## - `nimstats/special`: incomplete gamma and beta functions
 
 import
   nimstats/[
-    arrayutils, correlation, descriptive, distributions, effectsize, hypothesis,
-    intervals, kolmogorov, regression, sampling, special,
+    arrayutils, correlation, descriptive, distributions, effectsize, empirical,
+    hypothesis, intervals, kolmogorov, multivariate, regression, sampling, special,
   ]
 
 export
-  arrayutils, correlation, descriptive, distributions, effectsize, hypothesis,
-  intervals, kolmogorov, regression, sampling, special
+  arrayutils, correlation, descriptive, distributions, effectsize, empirical,
+  hypothesis, intervals, kolmogorov, multivariate, regression, sampling, special
