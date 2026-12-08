@@ -45,3 +45,7 @@ for index, name in names:
   echo &"  {name:<9} = {coefficients[index]:7.3f}, " &
     &"t = {tStatistics[index]:6.2f}, p = {pValues[index]:.2e}"
 echo &"  R squared = {model.rSquared:.3f}, adjusted = {model.adjustedRSquared:.3f}"
+let newStudents = toNDArray(@[@[6.0, 5.0], @[6.0, 8.0]])
+let predictedScores = model.predict(newStudents)
+echo &"  predicted score after 6 hours of study and 5 of sleep: {predictedScores[0]:.1f}"
+echo &"  predicted score after 6 hours of study and 8 of sleep: {predictedScores[1]:.1f}"

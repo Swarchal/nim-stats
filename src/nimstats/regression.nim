@@ -42,6 +42,7 @@ type
     rSquared*: float = NaN
     adjustedRSquared*: float = NaN
     residualDegreesOfFreedom*: float = NaN
+    hasAddedIntercept: bool
 
 # ---------------------------------------------------------------------------
 # Simple linear regression
@@ -163,6 +164,25 @@ proc buildDesignMatrix[T, U: SomeNumber](
       ValueError, procName & " requires more observations than coefficients"
     )
 
+proc predictionDesign[T: SomeNumber](
+    predictors: NDArray[T], coefficients: NDArray[float], hasAddedIntercept: bool
+): NDArray[float] =
+  ## The design matrix for predicting from a fit with these coefficients,
+  ## checking that `predictors` has as many columns as the fit had.
+  if coefficients.size == 0:
+    raise newException(ValueError, "predict requires a fitted model")
+  result = designFromPredictors(predictors, hasAddedIntercept, "predict")
+  if result.shape[1] != coefficients.size:
+    let predictorCount =
+      if hasAddedIntercept:
+        coefficients.size - 1
+      else:
+        coefficients.size
+    raise newException(
+      ValueError,
+      "predict requires " & $predictorCount & " predictor columns, as in the fit",
+    )
+
 proc requireFullColumnRank(design: NDArray[float], procName: string) =
   ## Raises a `ValueError` if some column of `design` is a linear combination
   ## of the others, which leaves the coefficients undetermined.
@@ -198,7 +218,7 @@ proc ordinaryLeastSquares*[T, U: SomeNumber](
   ## Raises a `ValueError` if there are not more observations than
   ## coefficients, or if the predictors are linearly dependent.
   # Nim does not apply the field defaults to `result` by itself.
-  result = OrdinaryLeastSquaresResult()
+  result = OrdinaryLeastSquaresResult(hasAddedIntercept: addIntercept)
   let design =
     buildDesignMatrix(predictors, response, addIntercept, "ordinaryLeastSquares")
   let observationCount = design.shape[0]
@@ -247,6 +267,20 @@ proc ordinaryLeastSquares*[T, U: SomeNumber](
     1.0 -
     (float(observationCount) - interceptCount) / residualDegreesOfFreedom *
     (1.0 - result.rSquared)
+
+proc predict*[T: SomeNumber](
+    model: OrdinaryLeastSquaresResult, predictors: NDArray[T]
+): NDArray[float] =
+  ## The fitted model's predictions for new observations:
+  ## `intercept + predictors * coefficients`. `predictors` is laid out as
+  ## for fitting, without the intercept column, which is added again if the
+  ## fit added one. Matches statsmodels' `RegressionResults.predict(design)`.
+  ##
+  ## A NaN in a row of `predictors`, or a model fitted to data with a NaN,
+  ## gives NaN. Raises a `ValueError` if the number of predictor columns
+  ## differs from the fit's.
+  let design = predictionDesign(predictors, model.coefficients, model.hasAddedIntercept)
+  result = matmul(design, model.coefficients)
 
 # ---------------------------------------------------------------------------
 # Generalized linear models
@@ -535,20 +569,7 @@ proc predict*[T: SomeNumber](
   ## A NaN in a row of `predictors`, or a model fitted to data with a NaN,
   ## gives NaN. Raises a `ValueError` if the number of predictor columns
   ## differs from the fit's.
-  let design = designFromPredictors(predictors, model.hasAddedIntercept, "predict")
-  let coefficientCount = model.coefficients.size
-  if coefficientCount == 0:
-    raise newException(ValueError, "predict requires a fitted model")
-  if design.shape[1] != coefficientCount:
-    let predictorCount =
-      if model.hasAddedIntercept:
-        coefficientCount - 1
-      else:
-        coefficientCount
-    raise newException(
-      ValueError,
-      "predict requires " & $predictorCount & " predictor columns, as in the fit",
-    )
+  let design = predictionDesign(predictors, model.coefficients, model.hasAddedIntercept)
   let linearPredictor = matmul(design, model.coefficients)
   if linear:
     return linearPredictor

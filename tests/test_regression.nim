@@ -154,6 +154,40 @@ suite "ordinaryLeastSquares":
     expect ValueError:
       discard ordinaryLeastSquares(dependent, toNDArray(@[1.0, 2.0, 2.5, 4.0]))
 
+suite "predict from ordinaryLeastSquares":
+  let newPredictors = toNDArray(@[@[2.0, 3.0], @[11.0, 0.5]])
+
+  test "with an intercept":
+    let predictions = ordinaryLeastSquares(predictors, response).predict(newPredictors)
+    check allCloseTo(predictions, @[5.604444358181408, 13.129052786968295])
+
+  test "without an intercept":
+    let fit = ordinaryLeastSquares(predictors, response, addIntercept = false)
+    check allCloseTo(
+      fit.predict(newPredictors), @[5.359241691359248, 13.038255696014948]
+    )
+
+  test "the fitted values reproduce the residuals":
+    let fit = ordinaryLeastSquares(predictors, response)
+    let residuals = response - fit.predict(predictors)
+    let residualSumOfSquares = sum(residuals * residuals)
+    check closeTo(
+      1.0 - residualSumOfSquares / sum((response - mean(response)) ^ 2.0), fit.rSquared
+    )
+
+  test "NaN propagates":
+    let predictions = ordinaryLeastSquares(predictors, response).predict(
+        toNDArray(@[@[2.0, NaN], @[11.0, 0.5]])
+      )
+    check predictions[0].isNaN
+    check not predictions[1].isNaN
+
+  test "invalid input":
+    expect ValueError:
+      discard ordinaryLeastSquares(predictors, response).predict(toNDArray(@[1.0, 2.0]))
+    expect ValueError:
+      discard OrdinaryLeastSquaresResult().predict(newPredictors)
+
 # Expected values for the generalized linear models were computed with
 # statsmodels.api.GLM (statsmodels 0.15).
 let
@@ -281,7 +315,7 @@ suite "poissonRegression":
     expect ValueError:
       discard poissonRegression(x, toNDArray(@[1, 2, -1, 0, 3, 2, 1, 4]))
 
-suite "predict":
+suite "predict from generalized linear models":
   test "logistic regression":
     let fit = logisticRegression(hoursStudied, passedExam)
     let newHours = toNDArray(@[1.0, 2.5, 4.0])
