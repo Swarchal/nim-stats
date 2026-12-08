@@ -20,7 +20,7 @@ import num
 import
   ./[
     alternative, correlation, descriptive, distributions, kendallcounts, kolmogorov,
-    validation,
+    pvalues, validation,
   ]
 
 export Alternative

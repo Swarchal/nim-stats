@@ -14,7 +14,7 @@
 
 import std/math
 import num
-import ./[alternative, validation]
+import ./[alternative, pvalues, validation]
 
 export Alternative
 
