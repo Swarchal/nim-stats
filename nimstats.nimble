@@ -11,7 +11,7 @@ import std/[algorithm, strutils]
 # Dependencies
 
 requires "nim >= 2.0.0"
-requires "https://github.com/Swarchal/nim-num >= 0.2.0"
+requires "https://github.com/Swarchal/nim-num >= 0.3.0"
 
 # Modules used only inside nimstats, left out of the documentation.
 const internalModules = ["kendallcounts", "pvalues", "validation"]

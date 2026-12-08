@@ -179,15 +179,24 @@ proc ordinaryLeastSquares*[T, U: SomeNumber](
     result.pValues = allNaN
     return
 
+  if matrixRank(design) < coefficientCount:
+    raise newException(
+      ValueError, "ordinaryLeastSquares requires linearly independent predictor columns"
+    )
+
   let coefficients = lstsq(design, responseValues)
   let residuals = responseValues - matmul(design, coefficients)
   let residualSumOfSquares = sum(residuals * residuals)
   let residualDegreesOfFreedom = float(observationCount - coefficientCount)
   let residualVariance = residualSumOfSquares / residualDegreesOfFreedom
 
-  # Var(coefficients) = residual variance * inverse(X'X)
-  let crossProductInverse = inv(matmul(design.transpose(), design))
-  let standardErrors = sqrt(diag(crossProductInverse) * residualVariance)
+  # Var(coefficients) = residual variance * inverse(X'X). With X = QR,
+  # inverse(X'X) = inverse(R) inverse(R)', whose diagonal is the row sums of
+  # squares of inverse(R); this avoids forming X'X, which squares the
+  # condition number.
+  let rInverse = inv(qr(design).r)
+  let coefficientVariances = sum(rInverse * rInverse, axis = 1) * residualVariance
+  let standardErrors = sqrt(coefficientVariances)
   let tStatistics = coefficients / standardErrors
   var pValues = newSeq[float](coefficientCount)
   for index in 0 ..< coefficientCount:

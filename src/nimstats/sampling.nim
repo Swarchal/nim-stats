@@ -106,20 +106,16 @@ proc drawGamma(shape: float): float =
 proc drawChiSquared(degreesOfFreedom: float): float =
   result = 2.0 * drawGamma(degreesOfFreedom / 2.0)
 
-proc drawFromCumulativeTable(cumulativeProbabilities: seq[float]): int =
-  ## Inversion for a discrete distribution on 0, 1, 2, ...: the smallest
-  ## index whose cumulative probability is at least a uniform draw, found by
-  ## binary search.
-  let uniformDraw = rand(1.0)
-  var lowIndex = 0
-  var highIndex = cumulativeProbabilities.high
-  while lowIndex < highIndex:
-    let middleIndex = (lowIndex + highIndex) div 2
-    if cumulativeProbabilities[middleIndex] < uniformDraw:
-      lowIndex = middleIndex + 1
-    else:
-      highIndex = middleIndex
-  result = lowIndex
+proc drawFromCumulativeTable(
+    cumulativeProbabilities: seq[float], count: int
+): NDArray[int] =
+  ## `count` draws by inversion for a discrete distribution on 0, 1, 2, ...:
+  ## for each uniform draw, the smallest index whose cumulative probability
+  ## is at least that draw.
+  var uniformDraws = newSeq[float](count)
+  for index in 0 ..< count:
+    uniformDraws[index] = rand(1.0)
+  result = searchsorted(toNDArray(cumulativeProbabilities), toNDArray(uniformDraws))
 
 # ---------------------------------------------------------------------------
 # Random samples
@@ -243,10 +239,7 @@ proc binomialSample*(count, trials: int, probability: float): NDArray[int] =
   # Rounding can leave the total just short of 1; the last value must catch
   # every uniform draw.
   cumulativeProbabilities[trials] = 1.0
-  var draws = newSeq[int](count)
-  for index in 0 ..< count:
-    draws[index] = drawFromCumulativeTable(cumulativeProbabilities)
-  result = toNDArray(draws)
+  result = drawFromCumulativeTable(cumulativeProbabilities, count)
 
 proc poissonSample*(count: int, rate: float): NDArray[int] =
   ## `count` draws from a Poisson distribution, by inverting its cdf.
@@ -266,10 +259,7 @@ proc poissonSample*(count: int, rate: float): NDArray[int] =
     runningTotal += poissonPmf(eventCount, rate)
     cumulativeProbabilities[eventCount] = runningTotal
   cumulativeProbabilities[largestCount] = 1.0
-  var draws = newSeq[int](count)
-  for index in 0 ..< count:
-    draws[index] = drawFromCumulativeTable(cumulativeProbabilities)
-  result = toNDArray(draws)
+  result = drawFromCumulativeTable(cumulativeProbabilities, count)
 
 # ---------------------------------------------------------------------------
 # Bootstrap confidence intervals
