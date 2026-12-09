@@ -92,21 +92,23 @@ proc centralMoment[T: SomeNumber](values: NDArray[T], order: int): float =
 
 proc skewness*[T: SomeNumber](values: NDArray[T]): float =
   ## Returns the sample skewness: the third central moment divided by the
-  ## second central moment to the power 1.5. Matches `scipy.stats.skew`.
+  ## second central moment to the power 1.5. Matches `scipy.stats.skew`,
+  ## including NaN when all values are equal.
   requireAtLeast(values, 1, "skewness")
   let secondMoment = variance(values)
   if secondMoment == 0.0:
-    raise newException(ValueError, "skewness is undefined when all values are equal")
+    return NaN
   result = centralMoment(values, 3) / pow(secondMoment, 1.5)
 
 proc kurtosis*[T: SomeNumber](values: NDArray[T]): float =
   ## Returns the excess kurtosis: the fourth central moment divided by the
   ## squared second central moment, minus 3 so that a normal distribution
-  ## scores 0. Matches `scipy.stats.kurtosis`.
+  ## scores 0. Matches `scipy.stats.kurtosis`, including NaN when all values
+  ## are equal.
   requireAtLeast(values, 1, "kurtosis")
   let secondMoment = variance(values)
   if secondMoment == 0.0:
-    raise newException(ValueError, "kurtosis is undefined when all values are equal")
+    return NaN
   result = centralMoment(values, 4) / (secondMoment * secondMoment) - 3.0
 
 proc rankData*[T: SomeNumber](values: NDArray[T]): NDArray[float] =

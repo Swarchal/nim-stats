@@ -44,6 +44,15 @@ suite "multivariate normal":
     )
     check closeTo(density[0], normalPdf(1.3, 0.5, 2.0))
 
+  test "one dimension takes a 1-d array of points, as scipy does":
+    let density = multivariateNormalPdf(
+      toNDArray(@[1.3, -0.2, 0.5]), toNDArray(@[0.5]), toNDArray(@[@[4.0]])
+    )
+    check density.size == 3
+    check closeTo(density[0], normalPdf(1.3, 0.5, 2.0))
+    check closeTo(density[1], normalPdf(-0.2, 0.5, 2.0))
+    check closeTo(density[2], normalPdf(0.5, 0.5, 2.0))
+
   test "NaN propagates":
     let density = multivariateNormalPdf(toNDArray(@[0.0, NaN, 0.0]), mean, covariance)
     check density[0].isNaN

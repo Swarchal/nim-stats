@@ -380,6 +380,19 @@ proc startingMean(family: ModelFamily, observed, responseMean: float): float =
   of poissonFamily:
     result = (observed + responseMean) / 2.0
 
+proc requireValidIterationSettings(
+    maxIterations: int, tolerance: float, procName: string
+) =
+  if maxIterations < 1:
+    raise newException(
+      ValueError,
+      procName & " requires maxIterations of at least 1, got " & $maxIterations,
+    )
+  if isNaN(tolerance) or tolerance < 0.0:
+    raise newException(
+      ValueError, procName & " requires a non-negative tolerance, got " & $tolerance
+    )
+
 proc fitGeneralizedLinearModel(
     design: NDArray[float],
     responseValues: NDArray[float],
@@ -439,9 +452,10 @@ proc fitGeneralizedLinearModel(
 
   # The null model has no predictors: the intercept alone if the model has
   # one, otherwise nothing, so every mean comes from a linear predictor of 0.
+  let modelHasIntercept = hasConstantColumn(design)
   var nullMeans = newSeq[float](observationCount)
   for index in 0 ..< observationCount:
-    if hasConstantColumn(design):
+    if modelHasIntercept:
       nullMeans[index] = responseMean
     else:
       nullMeans[index] = meanFromLinearPredictor(family, 0.0)
@@ -499,8 +513,10 @@ proc logisticRegression*[T, U: SomeNumber](
   ##
   ## A NaN in the input makes every coefficient array NaN. Raises a
   ## `ValueError` if `response` holds anything other than 0 and 1, if there
-  ## are not more observations than coefficients, or if the predictors are
-  ## linearly dependent.
+  ## are not more observations than coefficients, if the predictors are
+  ## linearly dependent, if `maxIterations` is less than 1 or if `tolerance`
+  ## is negative or NaN.
+  requireValidIterationSettings(maxIterations, tolerance, "logisticRegression")
   let design =
     buildDesignMatrix(predictors, response, addIntercept, "logisticRegression")
   let responseValues = response.astype(float)
@@ -535,9 +551,11 @@ proc poissonRegression*[T, U: SomeNumber](
   ## `sm.add_constant(predictors)` when `addIntercept` is true.
   ##
   ## A NaN in the input makes every coefficient array NaN. Raises a
-  ## `ValueError` if `response` has a negative value, if there are not more
-  ## observations than coefficients, or if the predictors are linearly
-  ## dependent.
+  ## `ValueError` if `response` has a negative value or is all zeros, if
+  ## there are not more observations than coefficients, if the predictors
+  ## are linearly dependent, if `maxIterations` is less than 1 or if
+  ## `tolerance` is negative or NaN.
+  requireValidIterationSettings(maxIterations, tolerance, "poissonRegression")
   let design =
     buildDesignMatrix(predictors, response, addIntercept, "poissonRegression")
   let responseValues = response.astype(float)
@@ -548,6 +566,11 @@ proc poissonRegression*[T, U: SomeNumber](
       raise newException(
         ValueError, "poissonRegression requires a non-negative response, got " & $value
       )
+  if max(responseValues) == 0.0:
+    # The fitted counts would all have to be 0, which no finite coefficients
+    # give: the intercept heads to minus infinity.
+    raise
+      newException(ValueError, "poissonRegression requires at least one positive count")
   requireFullColumnRank(design, "poissonRegression")
   result = fitGeneralizedLinearModel(
     design, responseValues, poissonFamily, addIntercept, maxIterations, tolerance

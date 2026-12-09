@@ -281,6 +281,13 @@ suite "logisticRegression":
       discard logisticRegression(
         stack([x, x * 2.0], axis = 1), toNDArray(@[0, 1, 0, 1, 1, 0, 1, 0])
       )
+    let passedLabels = toNDArray(@[0, 1, 0, 1, 1, 0, 1, 0])
+    expect ValueError:
+      discard logisticRegression(x, passedLabels, maxIterations = 0)
+    expect ValueError:
+      discard logisticRegression(x, passedLabels, tolerance = -1.0)
+    expect ValueError:
+      discard logisticRegression(x, passedLabels, tolerance = NaN)
 
 suite "poissonRegression":
   test "one predictor":
@@ -314,6 +321,11 @@ suite "poissonRegression":
   test "invalid input":
     expect ValueError:
       discard poissonRegression(x, toNDArray(@[1, 2, -1, 0, 3, 2, 1, 4]))
+    expect ValueError:
+      discard poissonRegression(x, toNDArray(@[0, 0, 0, 0, 0, 0, 0, 0]))
+    expect ValueError:
+      discard
+        poissonRegression(x, toNDArray(@[1, 2, 1, 0, 3, 2, 1, 4]), maxIterations = 0)
 
 suite "predict from generalized linear models":
   test "logistic regression":

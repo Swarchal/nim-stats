@@ -1,7 +1,7 @@
 ## The multivariate normal distribution.
 ##
 ## `points` is an n x d array with one point per row, or a 1-d array of
-## length d for a single point; `mean` has length d and `covariance` is
+## length d for a single point (when d is 1, a 1-d array of n points); `mean` has length d and `covariance` is
 ## d x d, symmetric and positive-definite. The result has one value per
 ## point. Like `scipy.stats.multivariate_normal`.
 ##
@@ -31,7 +31,10 @@ proc multivariateNormalLogPdf*(
     covarianceCholeskyFactor(mean, covariance, "multivariateNormalLogPdf")
   let dimension = mean.size
   var pointRows = points
-  if points.ndim == 1:
+  if points.ndim == 1 and dimension == 1:
+    # As in scipy, a 1-d array holds one value per point when d is 1.
+    pointRows = points.reshape(points.size, 1)
+  elif points.ndim == 1:
     pointRows = points.reshape(1, points.size)
   if pointRows.ndim != 2 or pointRows.shape[1] != dimension:
     raise newException(

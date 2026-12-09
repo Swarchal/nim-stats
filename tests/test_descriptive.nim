@@ -32,6 +32,9 @@ suite "descriptive":
   test "shape statistics":
     check closeTo(skewness(data), 0.674940786862238)
     check closeTo(kurtosis(data), -0.39613733626100345)
+    # scipy.stats.skew and kurtosis give NaN for constant data.
+    check isNaN(skewness(toNDArray(@[3.0, 3.0, 3.0])))
+    check isNaN(kurtosis(toNDArray(@[3.0, 3.0, 3.0])))
 
   test "rankData":
     check rankData(data) ==
@@ -53,5 +56,3 @@ suite "descriptive":
       discard geometricMean(toNDArray(@[1.0, -2.0]))
     expect ValueError:
       discard weightedMean(toNDArray(@[1.0, 2.0]), toNDArray(@[1.0]))
-    expect ValueError:
-      discard skewness(toNDArray(@[3.0, 3.0, 3.0]))
